@@ -7,6 +7,7 @@ use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Services\PayrollCalculator;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -16,6 +17,10 @@ class PayrollController extends Controller
 {
     public function index(Request $request): Response
     {
+        $requestedYear = $request->integer('year');
+        $yearToEnsure = $requestedYear > 0 ? $requestedYear : (int) now()->year;
+        $this->ensureKinsenaPeriods($yearToEnsure);
+
         $years = PayrollPeriod::query()
             ->select('year')
             ->distinct()
@@ -177,5 +182,43 @@ class PayrollController extends Controller
         }
 
         return (int) $period->month === 6 ? 1 : 2;
+    }
+
+    protected function ensureKinsenaPeriods(int $year): void
+    {
+        for ($month = 1; $month <= 12; $month++) {
+            foreach ([1, 2] as $half) {
+                $monthStart = Carbon::create($year, $month, 1)->startOfDay();
+                $monthEnd = $monthStart->copy()->endOfMonth()->startOfDay();
+
+                if ($half === 1) {
+                    $start = $monthStart->copy();
+                    $end = $monthStart->copy()->day(15);
+                    $name = "{$monthStart->format('F Y')} · 1st Kinsena (1–15)";
+                } else {
+                    $start = $monthStart->copy()->day(16);
+                    $end = $monthEnd;
+                    $name = "{$monthStart->format('F Y')} · 2nd Kinsena (16–end)";
+                }
+
+                PayrollPeriod::query()->updateOrCreate(
+                    [
+                        'year' => $year,
+                        'month' => $month,
+                        'half' => $half,
+                    ],
+                    [
+                        'name' => $name,
+                        'start_date' => $start->toDateString(),
+                        'end_date' => $end->toDateString(),
+                        'cutoff_date' => $end->toDateString(),
+                        'process_start' => $end->copy()->addDay()->toDateString(),
+                        'process_end' => $end->copy()->addDays(3)->toDateString(),
+                        'payslip_release' => $end->copy()->addDays(4)->toDateString(),
+                        'payday' => $end->copy()->addDays(5)->toDateString(),
+                    ]
+                );
+            }
+        }
     }
 }

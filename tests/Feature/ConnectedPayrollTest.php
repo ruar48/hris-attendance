@@ -143,3 +143,37 @@ test('adding a holiday updates the days already encoded on it', function () {
 
     expect((float) AttendanceRecord::query()->sole()->holiday_pay)->toBe(0.0);
 });
+
+test('opening payroll automatically creates the kinsena schedule for the year', function () {
+    expect(PayrollPeriod::query()->count())->toBe(1);
+
+    $this->get(route('payroll.index', ['year' => 2027]))
+        ->assertOk();
+
+    expect(PayrollPeriod::query()->where('year', 2027)->count())->toBe(24)
+        ->and(PayrollPeriod::query()->where([
+            'year' => 2027,
+            'month' => 9,
+            'half' => 2,
+        ])->sole()->end_date->toDateString())->toBe('2027-09-30');
+});
+
+test('the september 2026 cutoffs are available and can be processed', function () {
+    $this->get(route('payroll.index', ['year' => 2026]))
+        ->assertOk();
+
+    $september = PayrollPeriod::query()
+        ->where('year', 2026)
+        ->where('month', 9)
+        ->where('half', 1)
+        ->sole();
+
+    encode([
+        ['date' => '2026-09-01', 'time_in' => '08:00', 'time_out' => '17:00'],
+    ]);
+
+    $this->post(route('payroll.run'), ['payroll_period_id' => $september->id])
+        ->assertRedirect();
+
+    expect(Payslip::query()->where('employee_id', $this->employee->id)->count())->toBe(1);
+});
