@@ -276,7 +276,7 @@ export default function PayrollIndex({ filters, sites, years, summary, periods }
                                                                     : `View payslips · ${period.runs[0].site}`
                                                             }
                                                             onClick={() =>
-                                                                router.visit(`/payroll/${period.runs[0].id}`)
+                                                                router.visit(`/payroll/${period.runs[0].id}`, { data: { site: filters.site } })
                                                             }
                                                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                                                         >
@@ -290,7 +290,7 @@ export default function PayrollIndex({ filters, sites, years, summary, periods }
                                                             aria-label="View payslips by site"
                                                             onChange={(e) => {
                                                                 if (e.target.value) {
-                                                                    router.visit(`/payroll/${e.target.value}`);
+                                                                    router.visit(`/payroll/${e.target.value}`, { data: { site: filters.site } });
                                                                 }
                                                             }}
                                                             className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"

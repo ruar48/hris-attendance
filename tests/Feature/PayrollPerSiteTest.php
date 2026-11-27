@@ -116,3 +116,32 @@ test('the payroll page filters cutoffs by site', function () {
                 ->and($period['runs'])->toHaveCount(1);
         });
 });
+
+test('an all-sites run viewed from one site shows only that site\'s payslips', function () {
+    $this->post(route('payroll.run'), ['payroll_period_id' => $this->period->id]);
+
+    $run = PayrollRun::query()->sole();
+    $row = fn (Assert $page) => collect($page->toArray()['props']['periods'])
+        ->firstWhere('id', $this->period->id);
+
+    $this->get(route('payroll.index', ['year' => 2026, 'site' => 'Pepsi SO Taguig']))
+        ->assertInertia(function (Assert $page) use ($row) {
+            expect($row($page)['latest_run']['total_employees'])->toBe(1);
+        });
+
+    $this->get(route('payroll.index', ['year' => 2026, 'site' => 'all']))
+        ->assertInertia(function (Assert $page) use ($row) {
+            expect($row($page)['latest_run']['total_employees'])->toBe(3);
+        });
+
+    $this->get(route('payroll.show', ['payroll' => $run, 'site' => 'Pepsi SO Dasma']))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('run.site', 'Pepsi SO Dasma')
+            ->where('run.total_employees', 2)
+            ->has('payslips', 2));
+
+    $this->get(route('payroll.show', $run))
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('run.site', null)
+            ->has('payslips', 3));
+});

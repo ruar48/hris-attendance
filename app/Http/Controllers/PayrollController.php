@@ -3,14 +3,17 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\PayrollAlreadyProcessed;
+use App\Models\Employee;
 use App\Models\OptionList;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
 use App\Services\PayrollCalculator;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -41,13 +44,20 @@ class PayrollController extends Controller
 
         $site = $this->site($request);
 
-        $periods = PayrollPeriod::query()
+        $periodModels = PayrollPeriod::query()
             ->with('completedRuns')
             ->where('year', $year)
             ->orderByDesc('month')
             ->orderByDesc('half')
-            ->get()
-            ->map(fn (PayrollPeriod $period) => $this->periodRow($period, $site));
+            ->get();
+
+        $siteTotals = $site !== null
+            ? $this->siteTotalsForAllSiteRuns($periodModels, $site)
+            : collect();
+
+        $periods = $periodModels->map(
+            fn (PayrollPeriod $period) => $this->periodRow($period, $site, $siteTotals)
+        );
 
         // Totals count every cutoff with money paid out, including ones where
         // only some sites have been run so far.
@@ -106,19 +116,41 @@ class PayrollController extends Controller
         return redirect()->route('payroll.show', $run);
     }
 
-    public function show(PayrollRun $payroll): Response
+    public function show(Request $request, PayrollRun $payroll): Response
     {
-        $payroll->load(['period', 'payslips.employee']);
+        // An all-sites run opened from one site shows only that site's slips.
+        $requestedSite = $request->string('site')->toString();
+        $siteFilter = $payroll->site === null
+            && $requestedSite !== ''
+            && $requestedSite !== 'all'
+            && in_array($requestedSite, OptionList::values('work_location'), true)
+                ? $requestedSite
+                : null;
+
+        $payroll->load([
+            'period',
+            'payslips' => fn ($query) => $query->when(
+                $siteFilter !== null,
+                fn ($q) => $q->whereIn('employee_id', $this->siteEmployeeIds($siteFilter))
+            ),
+            'payslips.employee',
+        ]);
+
+        $slips = $payroll->payslips;
+        $totalEarnings = $siteFilter !== null ? (float) $slips->sum('total_earnings') : (float) $payroll->total_payroll;
+        $totalDeductions = $siteFilter !== null ? (float) $slips->sum('total_deductions') : (float) $payroll->total_deductions;
 
         return Inertia::render('payroll/show', [
             'run' => [
                 'id' => $payroll->id,
                 'period' => $payroll->period?->name,
-                'site' => $payroll->site,
-                'total_employees' => $payroll->total_employees,
-                'total_payroll' => (float) $payroll->total_payroll,
-                'total_deductions' => (float) $payroll->total_deductions,
-                'net_payroll' => (float) $payroll->net_payroll,
+                'site' => $payroll->site ?? $siteFilter,
+                'total_employees' => $siteFilter !== null ? $slips->count() : $payroll->total_employees,
+                'total_payroll' => round($totalEarnings, 2),
+                'total_deductions' => round($totalDeductions, 2),
+                'net_payroll' => $siteFilter !== null
+                    ? round($totalEarnings - $totalDeductions, 2)
+                    : (float) $payroll->net_payroll,
                 'status' => $payroll->status,
                 'processed_at' => $payroll->processed_at?->toDateTimeString(),
             ],
@@ -165,7 +197,7 @@ class PayrollController extends Controller
      *
      * @return array<string, mixed>
      */
-    protected function periodRow(PayrollPeriod $period, ?string $site): array
+    protected function periodRow(PayrollPeriod $period, ?string $site, ?Collection $siteTotals = null): array
     {
         $allRuns = $period->completedRuns->sortBy('id')->values();
 
@@ -202,16 +234,89 @@ class PayrollController extends Controller
                 'id' => $run->id,
                 'site' => $run->site,
             ])->all(),
-            'latest_run' => $runs->isEmpty() ? null : [
-                'id' => $runs->count() === 1 ? $runs->first()->id : null,
-                'total_employees' => (int) $runs->sum('total_employees'),
-                'total_payroll' => round((float) $runs->sum('total_payroll'), 2),
-                'total_deductions' => round((float) $runs->sum('total_deductions'), 2),
-                'net_payroll' => round((float) $runs->sum('net_payroll'), 2),
-                'status' => 'completed',
-                'processed_at' => $runs->max('processed_at')?->toDateTimeString(),
-            ],
+            'latest_run' => $runs->isEmpty() ? null : (
+                // An all-sites run viewed from one site: count only that site's slips.
+                $site !== null && $runs->first()->site === null
+                    ? $this->siteSlice($runs->first(), $siteTotals?->get($runs->first()->id))
+                    : $this->runTotals($runs)
+            ),
         ];
+    }
+
+    /**
+     * @param  Collection<int, PayrollRun>  $runs
+     * @return array<string, mixed>
+     */
+    protected function runTotals(Collection $runs): array
+    {
+        return [
+            'id' => $runs->count() === 1 ? $runs->first()->id : null,
+            'total_employees' => (int) $runs->sum('total_employees'),
+            'total_payroll' => round((float) $runs->sum('total_payroll'), 2),
+            'total_deductions' => round((float) $runs->sum('total_deductions'), 2),
+            'net_payroll' => round((float) $runs->sum('net_payroll'), 2),
+            'status' => 'completed',
+            'processed_at' => $runs->max('processed_at')?->toDateTimeString(),
+        ];
+    }
+
+    /**
+     * One site's share of an all-sites run.
+     *
+     * @param  object{employees: int, earnings: float, deductions: float}|null  $totals
+     * @return array<string, mixed>
+     */
+    protected function siteSlice(PayrollRun $run, ?object $totals): array
+    {
+        $earnings = (float) ($totals->earnings ?? 0);
+        $deductions = (float) ($totals->deductions ?? 0);
+
+        return [
+            'id' => $run->id,
+            'total_employees' => (int) ($totals->employees ?? 0),
+            'total_payroll' => round($earnings, 2),
+            'total_deductions' => round($deductions, 2),
+            'net_payroll' => round($earnings - $deductions, 2),
+            'status' => 'completed',
+            'processed_at' => $run->processed_at?->toDateTimeString(),
+        ];
+    }
+
+    /**
+     * Per-run payslip totals for one site's employees, for runs that covered
+     * every site at once (made before sites were run separately).
+     *
+     * @param  Collection<int, PayrollPeriod>  $periods
+     * @return Collection<int, object>
+     */
+    protected function siteTotalsForAllSiteRuns(Collection $periods, string $site): Collection
+    {
+        $runIds = $periods
+            ->flatMap(fn (PayrollPeriod $period) => $period->completedRuns)
+            ->filter(fn (PayrollRun $run) => $run->site === null)
+            ->pluck('id');
+
+        if ($runIds->isEmpty()) {
+            return collect();
+        }
+
+        return Payslip::query()
+            ->whereIn('payroll_run_id', $runIds)
+            ->whereIn('employee_id', $this->siteEmployeeIds($site))
+            ->groupBy('payroll_run_id')
+            ->selectRaw('payroll_run_id, count(*) as employees, sum(total_earnings) as earnings, sum(total_deductions) as deductions')
+            ->get()
+            ->keyBy('payroll_run_id')
+            ->map(fn (Payslip $row) => (object) [
+                'employees' => (int) $row->getAttribute('employees'),
+                'earnings' => (float) $row->getAttribute('earnings'),
+                'deductions' => (float) $row->getAttribute('deductions'),
+            ]);
+    }
+
+    protected function siteEmployeeIds(string $site): Builder
+    {
+        return Employee::query()->withTrashed()->where('work_location', $site)->select('id');
     }
 
     /**
