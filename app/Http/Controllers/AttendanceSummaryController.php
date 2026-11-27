@@ -7,7 +7,9 @@ use App\Models\Employee;
 use App\Services\AttendancePeriodSummary;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\Carbon;
+use Carbon\CarbonInterface;
 use Carbon\CarbonPeriod;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Inertia\Inertia;
@@ -154,18 +156,28 @@ class AttendanceSummaryController extends Controller
         ]);
     }
 
+    /** Employee cards shown per page on the Attendance Report. */
+    protected const REPORT_PER_PAGE = 10;
+
+    /** Longest date range the report accepts, so one request can't build months of daily rows per employee. */
+    protected const REPORT_MAX_DAYS = 62;
+
     public function report(Request $request): Response
     {
-        $start = $request->date('start_date') ?? Carbon::today()->subDays(19);
-        $end = $request->date('end_date') ?? Carbon::today();
+        [$start, $end] = $this->reportRange($request);
         $search = $request->string('search')->toString();
 
-        $employees = $this->buildReportRows($start, $end, $search);
+        $page = $this->reportEmployeeQuery($search)
+            ->paginate(self::REPORT_PER_PAGE)
+            ->withQueryString();
+
+        $rows = $this->buildReportRows(collect($page->items()), $start, $end);
 
         return Inertia::render('attendance-summary/report', [
-            'employees' => $employees,
+            'employees' => $page->setCollection($rows),
             'start_date' => $start->toDateString(),
             'end_date' => $end->toDateString(),
+            'max_days' => self::REPORT_MAX_DAYS,
             'filters' => [
                 'search' => $search,
             ],
@@ -174,11 +186,14 @@ class AttendanceSummaryController extends Controller
 
     public function reportPdf(Request $request): SymfonyResponse
     {
-        $start = $request->date('start_date') ?? Carbon::today()->subDays(19);
-        $end = $request->date('end_date') ?? Carbon::today();
+        // A full-roster PDF is heavy for dompdf; give it room instead of dying mid-render.
+        @set_time_limit(300);
+        @ini_set('memory_limit', '1024M');
+
+        [$start, $end] = $this->reportRange($request);
         $search = $request->string('search')->toString();
 
-        $employees = $this->buildReportRows($start, $end, $search);
+        $employees = $this->buildReportRows($this->reportEmployeeQuery($search)->get(), $start, $end);
 
         $filename = sprintf(
             'attendance-report-%s-to-%s.pdf',
@@ -196,9 +211,28 @@ class AttendanceSummaryController extends Controller
     }
 
     /**
-     * @return Collection<int, array<string, mixed>>
+     * The report's date range: defaults to the last 20 days, swaps a reversed
+     * range, and trims anything longer than REPORT_MAX_DAYS from the start.
+     *
+     * @return array{0: CarbonInterface, 1: CarbonInterface}
      */
-    protected function buildReportRows(Carbon $start, Carbon $end, string $search): Collection
+    protected function reportRange(Request $request): array
+    {
+        $start = $request->date('start_date') ?? Carbon::today()->subDays(19);
+        $end = $request->date('end_date') ?? Carbon::today();
+
+        if ($start->gt($end)) {
+            [$start, $end] = [$end, $start];
+        }
+
+        if ($start->diffInDays($end) >= self::REPORT_MAX_DAYS) {
+            $start = $end->copy()->subDays(self::REPORT_MAX_DAYS - 1);
+        }
+
+        return [$start->startOfDay(), $end->startOfDay()];
+    }
+
+    protected function reportEmployeeQuery(string $search): Builder
     {
         return Employee::query()
             ->active()
@@ -210,14 +244,29 @@ class AttendanceSummaryController extends Controller
                         ->orWhere('department', 'like', "%{$search}%");
                 });
             })
-            ->orderBy('employee_code')
+            ->orderBy('employee_code');
+    }
+
+    /**
+     * @param  Collection<int, Employee>  $employees
+     * @return Collection<int, array<string, mixed>>
+     */
+    protected function buildReportRows(Collection $employees, CarbonInterface $start, CarbonInterface $end): Collection
+    {
+        // One query for every employee's attendance instead of one per employee.
+        $attendanceByEmployee = AttendanceRecord::query()
+            ->whereIn('employee_id', $employees->pluck('id'))
+            ->whereDate('work_date', '>=', $start->toDateString())
+            ->whereDate('work_date', '<=', $end->toDateString())
             ->get()
-            ->map(function (Employee $employee) use ($start, $end) {
-                $attendance = AttendanceRecord::query()
-                    ->where('employee_id', $employee->id)
-                    ->whereDate('work_date', '>=', $start->toDateString())
-                    ->whereDate('work_date', '<=', $end->toDateString())
-                    ->get()
+            ->groupBy('employee_id');
+
+        $period = collect(CarbonPeriod::create($start, $end))
+            ->map(fn ($day) => ['date' => $day->toDateString(), 'label' => $day->format('j/D')]);
+
+        return $employees
+            ->map(function (Employee $employee) use ($start, $end, $attendanceByEmployee, $period) {
+                $attendance = ($attendanceByEmployee->get($employee->id) ?? collect())
                     ->keyBy(fn (AttendanceRecord $record) => $record->work_date->toDateString());
 
                 $summary = AttendancePeriodSummary::build($employee, $start, $end, $attendance->values());
@@ -228,17 +277,14 @@ class AttendanceSummaryController extends Controller
                 $earlyFrequency = $attendance->where('undertime_minutes', '>', 0)->count();
                 $otMinutes = (int) $attendance->sum('ot_minutes');
 
-                $days = [];
-                foreach (CarbonPeriod::create($start, $end) as $day) {
-                    $record = $attendance->get($day->toDateString());
+                $days = $period->map(function (array $day) use ($attendance) {
+                    $record = $attendance->get($day['date']);
 
-                    $days[] = [
-                        'date' => $day->toDateString(),
-                        'label' => $day->format('j/D'),
+                    return $day + [
                         'ot_in' => $record?->time_in,
                         'ot_out' => $record?->time_out,
                     ];
-                }
+                })->all();
 
                 return [
                     'id' => $employee->id,

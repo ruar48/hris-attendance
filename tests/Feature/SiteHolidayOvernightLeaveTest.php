@@ -135,3 +135,31 @@ test('leave past the yearly paid-leave limit is unpaid and counted as absent', f
         ->and($summary['unpaidLeave'])->toBe(2)
         ->and($summary['absent'])->toBe(2);
 });
+
+test('with no shift set, an afternoon arrival is its own shift rather than hours late', function () {
+    // Default 08:00–17:00. A 14:00–23:00 day was showing 6h late and 6h OT.
+    $record = encodeFor($this->tayabas, '2026-11-16', '14:00', '23:00');
+
+    expect($record->worked_minutes)->toBe(540)
+        ->and($record->late_minutes)->toBe(0)
+        ->and($record->undertime_minutes)->toBe(0)
+        ->and($record->ot_minutes)->toBe(0)
+        ->and($record->night_minutes)->toBe(60); // 22:00 → 23:00
+});
+
+test('with no shift set, an afternoon shift still owes undertime and earns overtime by its length', function () {
+    expect(encodeFor($this->tayabas, '2026-11-17', '14:00', '21:00')->undertime_minutes)->toBe(120)
+        ->and(encodeFor($this->tayabas, '2026-11-18', '14:00', '01:00')->ot_minutes)->toBe(120);
+});
+
+test('with no shift set, a modest late arrival is still late against the default', function () {
+    $record = encodeFor($this->tayabas, '2026-11-16', '10:00', '17:00');
+
+    expect($record->late_minutes)->toBe(120);
+});
+
+test('a regular time set on the Manning tab is still measured as written', function () {
+    $this->tayabas->update(['time_in_schedule' => '8:00 AM', 'time_out_schedule' => '5:00 PM']);
+
+    expect(encodeFor($this->tayabas, '2026-11-16', '14:00', '23:00')->late_minutes)->toBe(360);
+});

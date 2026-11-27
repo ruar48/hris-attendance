@@ -41,6 +41,11 @@ class PayrollSettingsController extends Controller
             'cash_advance_max_deduction' => ['required', 'numeric', 'min:0'],
             'cash_advance_auto_deduct' => ['required', 'boolean'],
 
+            'sss_employee_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'philhealth_employee_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'pagibig_employee_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+            'pagibig_low_income_rate' => ['required', 'numeric', 'min:0', 'max:100'],
+
             'auto_13th_month' => ['required', 'boolean'],
             'thirteenth_month_divisor' => ['required', 'integer', 'min:1', 'max:24'],
         ]);

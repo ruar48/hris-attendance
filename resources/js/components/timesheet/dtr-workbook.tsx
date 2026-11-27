@@ -263,6 +263,11 @@ function formatHours(minutes: number): string {
     return [hours, mins].filter(Boolean).join('/');
 }
 
+/** Arrival to departure less the 1-hour break; a short stay of 5 hours or less has no break. */
+function workedLessBreak(minutes: number): number {
+    return minutes > 300 ? minutes - 60 : minutes;
+}
+
 /** Cells are keyed by form (month), so arrow keys stay within one form. */
 const cellSelector = (form: string, row: number, col: number) => `[data-cell="${form}:${row}-${col}"]`;
 
@@ -1069,7 +1074,17 @@ function DtrForm({ employee, employeeIndex, month, days, officialHours, inCharge
                                                 </div>
                                             )}
                                         </td>
-                                        <td className={`${INK_BORDER} ${highlight} px-1.5`}>{formatHours(lates)}</td>
+                                        <td className={`${INK_BORDER} ${highlight} px-1.5`}>
+                                            {formatHours(lates)}
+                                            {(result?.worked_minutes ?? 0) > 0 && (
+                                                <div
+                                                    className="dtr-no-print text-[9px] leading-none font-semibold text-emerald-700"
+                                                    title="Hours worked: arrival to departure, less the 1-hour break"
+                                                >
+                                                    Worked {formatHours(workedLessBreak(result?.worked_minutes ?? 0))}
+                                                </div>
+                                            )}
+                                        </td>
                                     </>
                                 )}
 

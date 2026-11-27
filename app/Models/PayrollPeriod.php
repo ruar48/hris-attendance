@@ -57,4 +57,13 @@ class PayrollPeriod extends Model
     {
         return $this->hasOne(PayrollRun::class)->latestOfMany();
     }
+
+    /**
+     * Every finished run for this cutoff: one per site when sites are run
+     * separately, or a single run covering all sites (site = null).
+     */
+    public function completedRuns(): HasMany
+    {
+        return $this->hasMany(PayrollRun::class)->where('status', 'completed');
+    }
 }

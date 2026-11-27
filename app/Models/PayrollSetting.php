@@ -53,10 +53,13 @@ class PayrollSetting extends Model
             'cash_advance_max_deduction' => '1000',
             'cash_advance_auto_deduct' => '1',
 
-            // Government benefits (SSS, PhilHealth, Pag-IBIG) are computed from
-            // the statutory brackets in PayrollCalculator — they are mandated
-            // rates, not company policy, so they are intentionally not
-            // editable here.
+            // Government benefits — employee share, stored as percentages.
+            // The salary bases (SSS MSC brackets, PhilHealth floor/ceiling,
+            // Pag-IBIG ₱10,000 cap) stay fixed in PayrollCalculator.
+            'sss_employee_rate' => '5',
+            'philhealth_employee_rate' => '2.5',
+            'pagibig_employee_rate' => '2',
+            'pagibig_low_income_rate' => '1', // when monthly comp ≤ ₱1,500
 
             // Pay schedule: kinsenas (semi-monthly / quincena) only
             'payroll_frequency' => 'kinsenas',

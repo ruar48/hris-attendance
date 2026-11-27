@@ -22,6 +22,8 @@ type Props = {
     run: {
         id: number;
         period: string | null;
+        /** Null when the run covered every site. */
+        site: string | null;
         total_employees: number;
         total_payroll: number;
         total_deductions: number;
@@ -77,6 +79,9 @@ export default function PayrollShow({ run, payslips }: Props) {
                 <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
                     <div>
                         <h1 className="text-2xl font-semibold text-slate-900">{run.period}</h1>
+                        <p className="mt-1 text-sm font-medium text-emerald-700">
+                            {run.site ?? 'All sites'}
+                        </p>
                         <p className="text-sm text-slate-500">
                             Processed {run.processed_at ?? '—'} · {run.total_employees} employees · Net{' '}
                             {formatPeso(run.net_payroll)}

@@ -25,13 +25,19 @@ class PayrollCalculator
         protected AttendanceResolver $attendanceResolver
     ) {}
 
-    public function run(PayrollPeriod $period, bool $syncAttendance = true): PayrollRun
+    /**
+     * @param  string|null  $site  Run only employees at this work location.
+     *                             Null runs every site at once.
+     */
+    public function run(PayrollPeriod $period, bool $syncAttendance = true, ?string $site = null): PayrollRun
     {
-        $this->guardAgainstReprocessing($period);
+        $site = $site !== null && trim($site) !== '' ? trim($site) : null;
 
-        return DB::transaction(function () use ($period, $syncAttendance) {
+        $this->guardAgainstReprocessing($period, $site);
+
+        return DB::transaction(function () use ($period, $syncAttendance, $site) {
             if ($this->isThirteenthMonthPeriod($period)) {
-                return $this->runThirteenthMonthPeriod($period);
+                return $this->runThirteenthMonthPeriod($period, null, $site);
             }
 
             if ($syncAttendance) {
@@ -43,10 +49,11 @@ class PayrollCalculator
 
             $run = PayrollRun::query()->create([
                 'payroll_period_id' => $period->id,
+                'site' => $site,
                 'status' => 'in_progress',
             ]);
 
-            $employees = Employee::query()->forPayrollPeriod($period->start_date)->get();
+            $employees = $this->employeesFor($period, $site);
             $totalPayroll = 0.0;
             $totalDeductions = 0.0;
 
@@ -65,11 +72,13 @@ class PayrollCalculator
                 'processed_at' => now(),
             ]);
 
-            $period->update(['status' => 'completed']);
+            $this->refreshPeriodStatus($period);
+
+            $scope = $site !== null ? " at {$site}" : '';
 
             SystemNotification::query()->create([
                 'title' => 'Payroll processed',
-                'message' => "{$period->name} payroll completed for {$employees->count()} employees.",
+                'message' => "{$period->name} payroll completed for {$employees->count()} employees{$scope}.",
                 'type' => 'success',
             ]);
 
@@ -78,7 +87,7 @@ class PayrollCalculator
                 PayrollSetting::bool('auto_13th_month')
                 && $this->isThirteenthMonthCutoff($period)
             ) {
-                $this->ensureThirteenthMonthRun($period, $employees);
+                $this->ensureThirteenthMonthRun($period, $employees, $site);
             }
 
             return $run->fresh(['payslips.employee', 'period']);
@@ -91,16 +100,75 @@ class PayrollCalculator
      *
      * @throws PayrollAlreadyProcessed
      */
-    protected function guardAgainstReprocessing(PayrollPeriod $period): void
+    protected function guardAgainstReprocessing(PayrollPeriod $period, ?string $site = null): void
     {
+        // A site run clashes with an earlier run of the same site or an
+        // all-sites run. An all-sites run clashes with any earlier run,
+        // since it would pay those employees again.
         $existing = $period->runs()
             ->where('status', 'completed')
+            ->when($site !== null, fn ($query) => $query->where(
+                fn ($q) => $q->where('site', $site)->orWhereNull('site')
+            ))
             ->latest('id')
             ->first();
 
         if ($existing) {
             throw new PayrollAlreadyProcessed($period, $existing);
         }
+    }
+
+    /**
+     * @return Collection<int, Employee>
+     */
+    protected function employeesFor(PayrollPeriod $period, ?string $site): Collection
+    {
+        return Employee::query()
+            ->forPayrollPeriod($period->start_date)
+            ->when($site !== null, fn ($query) => $query->where('work_location', $site))
+            ->get();
+    }
+
+    /**
+     * Sites that have active employees in this cutoff. A cutoff is complete
+     * once each of them has been paid (or one all-sites run covered them).
+     *
+     * @return list<string>
+     */
+    public function sitesWithEmployees(PayrollPeriod $period): array
+    {
+        return Employee::query()
+            ->forPayrollPeriod($period->start_date)
+            ->whereNotNull('work_location')
+            ->where('work_location', '!=', '')
+            ->distinct()
+            ->pluck('work_location')
+            ->map(fn ($site) => (string) $site)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * completed: every site paid · partial: some sites paid · open: none.
+     */
+    protected function refreshPeriodStatus(PayrollPeriod $period): void
+    {
+        $runs = $period->completedRuns()->get(['id', 'site']);
+
+        if ($runs->isEmpty()) {
+            return;
+        }
+
+        if ($runs->contains(fn (PayrollRun $run) => $run->site === null)) {
+            $period->update(['status' => 'completed']);
+
+            return;
+        }
+
+        $paidSites = $runs->pluck('site')->all();
+        $remaining = array_diff($this->sitesWithEmployees($period), $paidSites);
+
+        $period->update(['status' => $remaining === [] ? 'completed' : 'partial']);
     }
 
     /**
@@ -128,11 +196,14 @@ class PayrollCalculator
     /**
      * @param  Collection<int, Employee>  $employees
      */
-    protected function ensureThirteenthMonthRun(PayrollPeriod $sourcePeriod, Collection $employees): PayrollRun
-    {
+    protected function ensureThirteenthMonthRun(
+        PayrollPeriod $sourcePeriod,
+        Collection $employees,
+        ?string $site = null
+    ): PayrollRun {
         $thirteenthPeriod = $this->resolveThirteenthMonthPeriod($sourcePeriod);
 
-        return $this->runThirteenthMonthPeriod($thirteenthPeriod, $employees);
+        return $this->runThirteenthMonthPeriod($thirteenthPeriod, $employees, $site);
     }
 
     protected function resolveThirteenthMonthPeriod(PayrollPeriod $sourcePeriod): PayrollPeriod
@@ -161,7 +232,6 @@ class PayrollCalculator
                 'process_end' => $end,
                 'payslip_release' => $end,
                 'payday' => $end,
-                'status' => 'open',
             ]
         );
     }
@@ -171,12 +241,14 @@ class PayrollCalculator
      */
     protected function runThirteenthMonthPeriod(
         PayrollPeriod $period,
-        ?Collection $employees = null
+        ?Collection $employees = null,
+        ?string $site = null
     ): PayrollRun {
-        $employees ??= Employee::query()->forPayrollPeriod($period->start_date)->get();
+        $employees ??= $this->employeesFor($period, $site);
 
         $run = PayrollRun::query()->create([
             'payroll_period_id' => $period->id,
+            'site' => $site,
             'status' => 'in_progress',
         ]);
 
@@ -198,7 +270,7 @@ class PayrollCalculator
             'processed_at' => now(),
         ]);
 
-        $period->update(['status' => 'completed']);
+        $this->refreshPeriodStatus($period);
 
         SystemNotification::query()->create([
             'title' => '13th month processed',
@@ -574,7 +646,7 @@ class PayrollCalculator
 
     /**
      * SSS employee share (RA 11199 / SSS Circular 2025-006, effective Jan 2025):
-     * 5% of the Monthly Salary Credit (MSC).
+     * sss_employee_rate% (default 5%) of the Monthly Salary Credit (MSC).
      *
      * The MSC is the monthly compensation rounded to the nearest ₱500,
      * floored at ₱5,000 and capped at ₱35,000 — e.g. ₱15,000 comp → MSC
@@ -587,31 +659,33 @@ class PayrollCalculator
     {
         $msc = min(35000.0, max(5000.0, round($monthlyCompensation / 500) * 500));
 
-        return round($msc * 0.05, 2);
+        return round($msc * PayrollSetting::float('sss_employee_rate') / 100, 2);
     }
 
     /**
      * PhilHealth employee share (Universal Health Care Act, premium rate
-     * frozen at 5% total since 2024): 2.5% of monthly basic salary, using a
+     * frozen at 5% total since 2024): philhealth_employee_rate% (default 2.5%) of monthly basic salary, using a
      * salary floor of ₱10,000 and a ceiling of ₱100,000.
      */
     protected function philhealthEmployeeShare(float $monthlyCompensation): float
     {
         $base = min(100000.0, max(10000.0, $monthlyCompensation));
 
-        return round($base * 0.025, 2);
+        return round($base * PayrollSetting::float('philhealth_employee_rate') / 100, 2);
     }
 
     /**
-     * Pag-IBIG (HDMF Circular 460) employee share: 1% of monthly compensation
-     * up to ₱1,500, otherwise 2%. The compensation used in the computation is
+     * Pag-IBIG (HDMF Circular 460) employee share: pagibig_low_income_rate% (default 1%) of monthly compensation
+     * up to ₱1,500, otherwise pagibig_employee_rate% (default 2%). The compensation used in the computation is
      * itself capped at ₱10,000, so the maximum employee share is ₱200/month
      * for anyone earning ₱10,000/month or more.
      */
     protected function pagibigEmployeeShare(float $monthlyCompensation): float
     {
         $base = min($monthlyCompensation, 10000.0);
-        $rate = $monthlyCompensation <= 1500.0 ? 0.01 : 0.02;
+        $rate = PayrollSetting::float(
+            $monthlyCompensation <= 1500.0 ? 'pagibig_low_income_rate' : 'pagibig_employee_rate',
+        ) / 100;
 
         return round($base * $rate, 2);
     }

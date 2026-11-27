@@ -74,7 +74,7 @@ class AttendanceResolver
             return null;
         }
 
-        [$shiftStart, $shiftEnd] = $this->shiftFor($employee, $date);
+        [$shiftStart, $shiftEnd, $isDefaultShift] = $this->resolveShift($employee, $date);
         $graceMinutes = PayrollSetting::int('late_grace_minutes');
         $undertimeGraceMinutes = PayrollSetting::int('undertime_grace_minutes');
         $otMinimumMinutes = PayrollSetting::int('ot_minimum_minutes');
@@ -121,6 +121,18 @@ class AttendanceResolver
 
         $in = $this->minuteOfDay($resolved['time_in']);
         $out = $this->minuteOfDay($resolved['time_out']);
+
+        // With no shift set for the person (no schedule that day, no regular
+        // time on the Manning tab), the company default is only a guess. An
+        // arrival far from it (14:00 against a 07:00 default) is a different
+        // shift, not seven hours late: the shift starts at the arrival and
+        // runs the default's length.
+        if ($isDefaultShift) {
+            $offset = abs($in - $start) % 1440;
+            if (min($offset, 1440 - $offset) > ($end - $start) / 2) {
+                [$start, $end] = [$in, $in + ($end - $start)];
+            }
+        }
 
         // On a night shift, an arrival just after midnight is that same
         // night's shift, late — not a shift starting the evening before.
@@ -239,6 +251,19 @@ class AttendanceResolver
      */
     public function shiftFor(Employee $employee, CarbonInterface $date): array
     {
+        [$in, $out] = $this->resolveShift($employee, $date);
+
+        return [$in, $out];
+    }
+
+    /**
+     * The shift for a day, and whether it is only the company default
+     * because nothing was set for the person.
+     *
+     * @return array{0: string, 1: string, 2: bool}
+     */
+    protected function resolveShift(Employee $employee, CarbonInterface $date): array
+    {
         $scheduled = Schedule::query()
             ->with('shiftType')
             ->where('employee_id', $employee->id)
@@ -253,13 +278,14 @@ class AttendanceResolver
 
         foreach ($candidates as [$in, $out]) {
             if ($in && $out && $this->normalizeTime($out) !== $this->normalizeTime($in)) {
-                return [$this->normalizeTime($in), $this->normalizeTime($out)];
+                return [$this->normalizeTime($in), $this->normalizeTime($out), false];
             }
         }
 
         return [
             $this->normalizeTime(PayrollSetting::getValue('shift_start', '08:00')),
             $this->normalizeTime(PayrollSetting::getValue('shift_end', '17:00')),
+            true,
         ];
     }
 

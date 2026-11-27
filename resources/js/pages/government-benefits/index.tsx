@@ -97,7 +97,13 @@ export default function GovernmentBenefitsIndex({
                 </div>
 
                 <div className="flex flex-col gap-1.5 rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3 text-sm text-indigo-900">
-                    <span className="font-semibold">Statutory formulas (not editable):</span>
+                    <span className="font-semibold">
+                        Current formulas (rates set in{' '}
+                        <a href="/payroll-settings" className="underline">
+                            Payroll Settings
+                        </a>
+                        ):
+                    </span>
                     <span>SSS — {formulas.sss}</span>
                     <span>PhilHealth — {formulas.philhealth}</span>
                     <span>Pag-IBIG — {formulas.pagibig}</span>

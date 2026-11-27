@@ -16,6 +16,7 @@ class PayrollRun extends Model
 {
     protected $fillable = [
         'payroll_period_id',
+        'site',
         'total_employees',
         'total_payroll',
         'total_deductions',

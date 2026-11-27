@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\PayrollPeriod;
+use App\Models\PayrollSetting;
 use App\Services\PayrollCalculator;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -29,14 +30,15 @@ class GovernmentBenefitsController extends Controller
         }
 
         $periods = PayrollPeriod::query()
-            ->with(['latestRun.payslips'])
+            ->with(['completedRuns.payslips'])
             ->where('year', $year)
             ->where('half', '!=', PayrollCalculator::THIRTEENTH_MONTH_HALF)
             ->orderByDesc('month')
             ->orderByDesc('half')
             ->get()
             ->map(function (PayrollPeriod $period) {
-                $payslips = $period->latestRun?->payslips ?? collect();
+                // Sites may be run separately, so a cutoff can have several runs.
+                $payslips = $period->completedRuns->flatMap->payslips;
 
                 $sss = (float) $payslips->sum('sss');
                 $philhealth = (float) $payslips->sum('philhealth');
@@ -68,13 +70,9 @@ class GovernmentBenefitsController extends Controller
                 'year' => $year,
             ],
             'years' => $years,
-            // Statutory formulas — not editable, see PayrollCalculator@sssEmployeeShare
+            // Rates come from Payroll Settings; see PayrollCalculator@sssEmployeeShare
             // and friends for the bracket logic these summarize.
-            'formulas' => [
-                'sss' => '5% of Monthly Salary Credit (comp rounded to nearest ₱500, floor ₱5,000, cap ₱35,000)',
-                'philhealth' => '2.5% of monthly basic salary (floor ₱10,000, cap ₱100,000)',
-                'pagibig' => '2% of monthly comp up to ₱10,000 cap (1% if comp ≤ ₱1,500) — max ₱200/month',
-            ],
+            'formulas' => $this->formulas(),
             'summary' => [
                 'sss' => $totalSss,
                 'philhealth' => $totalPhilhealth,
@@ -84,6 +82,21 @@ class GovernmentBenefitsController extends Controller
             ],
             'periods' => $periods->values(),
         ]);
+    }
+
+    /**
+     * @return array{sss: string, philhealth: string, pagibig: string}
+     */
+    protected function formulas(): array
+    {
+        $pct = fn (string $key): string => rtrim(rtrim(number_format(PayrollSetting::float($key), 2, '.', ''), '0'), '.').'%';
+        $pagibigMax = number_format(10000 * PayrollSetting::float('pagibig_employee_rate') / 100, 2);
+
+        return [
+            'sss' => $pct('sss_employee_rate').' of Monthly Salary Credit (comp rounded to nearest ₱500, floor ₱5,000, cap ₱35,000)',
+            'philhealth' => $pct('philhealth_employee_rate').' of monthly basic salary (floor ₱10,000, cap ₱100,000)',
+            'pagibig' => $pct('pagibig_employee_rate').' of monthly comp up to ₱10,000 cap ('.$pct('pagibig_low_income_rate').' if comp ≤ ₱1,500) — max ₱'.$pagibigMax.'/month',
+        ];
     }
 
     protected function periodType(PayrollPeriod $period): string

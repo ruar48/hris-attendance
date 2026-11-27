@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exceptions\PayrollAlreadyProcessed;
+use App\Models\OptionList;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
 use App\Models\Payslip;
@@ -10,6 +11,7 @@ use App\Services\PayrollCalculator;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -37,45 +39,29 @@ class PayrollController extends Controller
             $year = $defaultYear;
         }
 
+        $site = $this->site($request);
+
         $periods = PayrollPeriod::query()
-            ->with('latestRun')
+            ->with('completedRuns')
             ->where('year', $year)
             ->orderByDesc('month')
             ->orderByDesc('half')
             ->get()
-            ->map(fn (PayrollPeriod $period) => [
-                'id' => $period->id,
-                'name' => $period->name,
-                'year' => (int) $period->year,
-                'month' => (int) $period->month,
-                'status' => $period->status,
-                'start_date' => $period->start_date?->toDateString(),
-                'end_date' => $period->end_date?->toDateString(),
-                'cutoff_date' => $period->cutoff_date?->toDateString(),
-                'payday' => $period->payday?->toDateString(),
-                'is_thirteenth_month' => (int) ($period->half ?? 1) === PayrollCalculator::THIRTEENTH_MONTH_HALF,
-                'thirteenth_installment' => $this->thirteenthInstallment($period),
-                'half' => (int) ($period->half ?? 1),
-                'type' => $this->periodType($period),
-                'latest_run' => $period->latestRun ? [
-                    'id' => $period->latestRun->id,
-                    'total_employees' => $period->latestRun->total_employees,
-                    'total_payroll' => (float) $period->latestRun->total_payroll,
-                    'total_deductions' => (float) $period->latestRun->total_deductions,
-                    'net_payroll' => (float) $period->latestRun->net_payroll,
-                    'status' => $period->latestRun->status,
-                    'processed_at' => $period->latestRun->processed_at?->toDateTimeString(),
-                ] : null,
-            ]);
+            ->map(fn (PayrollPeriod $period) => $this->periodRow($period, $site));
 
+        // Totals count every cutoff with money paid out, including ones where
+        // only some sites have been run so far.
+        $paid = $periods->filter(fn (array $period) => $period['latest_run'] !== null);
         $completed = $periods->where('status', 'completed');
-        $totalNet = $completed->sum(fn (array $period) => (float) ($period['latest_run']['net_payroll'] ?? 0));
-        $totalGross = $completed->sum(fn (array $period) => (float) ($period['latest_run']['total_payroll'] ?? 0));
+        $totalNet = $paid->sum(fn (array $period) => (float) $period['latest_run']['net_payroll']);
+        $totalGross = $paid->sum(fn (array $period) => (float) $period['latest_run']['total_payroll']);
 
         return Inertia::render('payroll/index', [
             'filters' => [
                 'year' => $year,
+                'site' => $site ?? 'all',
             ],
+            'sites' => $this->siteOptions(),
             'years' => $years,
             'summary' => [
                 'cutoffs' => $periods->count(),
@@ -90,10 +76,17 @@ class PayrollController extends Controller
 
     public function run(Request $request, PayrollCalculator $calculator): RedirectResponse
     {
+        $request->validate([
+            'payroll_period_id' => ['required', 'integer'],
+            'site' => ['nullable', 'string', Rule::in(['all', ...OptionList::values('work_location')])],
+        ]);
+
         $period = PayrollPeriod::query()->findOrFail($request->integer('payroll_period_id'));
+        $requestedSite = $request->string('site')->toString();
+        $site = $requestedSite === '' || $requestedSite === 'all' ? null : $requestedSite;
 
         try {
-            $run = $calculator->run($period);
+            $run = $calculator->run($period, true, $site);
         } catch (PayrollAlreadyProcessed $exception) {
             Inertia::flash('toast', [
                 'type' => 'error',
@@ -103,9 +96,11 @@ class PayrollController extends Controller
             return redirect()->route('payroll.show', $exception->run);
         }
 
+        $scope = $site !== null ? " · {$site}" : ' · all sites';
+
         Inertia::flash('toast', [
             'type' => 'success',
-            'message' => "Payroll processed for {$period->name}.",
+            'message' => "Payroll processed for {$period->name}{$scope}.",
         ]);
 
         return redirect()->route('payroll.show', $run);
@@ -119,6 +114,7 @@ class PayrollController extends Controller
             'run' => [
                 'id' => $payroll->id,
                 'period' => $payroll->period?->name,
+                'site' => $payroll->site,
                 'total_employees' => $payroll->total_employees,
                 'total_payroll' => (float) $payroll->total_payroll,
                 'total_deductions' => (float) $payroll->total_deductions,
@@ -162,6 +158,89 @@ class PayrollController extends Controller
                 'warehouse_subsidy' => (float) $payslip->warehouse_subsidy,
             ]),
         ]);
+    }
+
+    /**
+     * One cutoff as seen from the selected site (or from all sites).
+     *
+     * @return array<string, mixed>
+     */
+    protected function periodRow(PayrollPeriod $period, ?string $site): array
+    {
+        $allRuns = $period->completedRuns->sortBy('id')->values();
+
+        if ($site !== null) {
+            // This site's own run, or an all-sites run that already paid it.
+            $runs = $allRuns->filter(fn (PayrollRun $run) => $run->site === $site || $run->site === null)
+                ->take(1)
+                ->values();
+            $status = $runs->isNotEmpty() ? 'completed' : 'open';
+            $canRun = $runs->isEmpty();
+        } else {
+            $runs = $allRuns;
+            $status = $runs->isEmpty() ? 'open' : ($period->status === 'completed' ? 'completed' : 'partial');
+            // Running "All sites" would pay again anyone already paid by a site run.
+            $canRun = $runs->isEmpty();
+        }
+
+        return [
+            'id' => $period->id,
+            'name' => $period->name,
+            'year' => (int) $period->year,
+            'month' => (int) $period->month,
+            'status' => $status,
+            'can_run' => $canRun,
+            'start_date' => $period->start_date?->toDateString(),
+            'end_date' => $period->end_date?->toDateString(),
+            'cutoff_date' => $period->cutoff_date?->toDateString(),
+            'payday' => $period->payday?->toDateString(),
+            'is_thirteenth_month' => (int) ($period->half ?? 1) === PayrollCalculator::THIRTEENTH_MONTH_HALF,
+            'thirteenth_installment' => $this->thirteenthInstallment($period),
+            'half' => (int) ($period->half ?? 1),
+            'type' => $this->periodType($period),
+            'runs' => $runs->map(fn (PayrollRun $run) => [
+                'id' => $run->id,
+                'site' => $run->site,
+            ])->all(),
+            'latest_run' => $runs->isEmpty() ? null : [
+                'id' => $runs->count() === 1 ? $runs->first()->id : null,
+                'total_employees' => (int) $runs->sum('total_employees'),
+                'total_payroll' => round((float) $runs->sum('total_payroll'), 2),
+                'total_deductions' => round((float) $runs->sum('total_deductions'), 2),
+                'net_payroll' => round((float) $runs->sum('net_payroll'), 2),
+                'status' => 'completed',
+                'processed_at' => $runs->max('processed_at')?->toDateTimeString(),
+            ],
+        ];
+    }
+
+    /**
+     * The selected site's value, or null for all sites. Defaults to the
+     * first site, like the Manning page.
+     */
+    protected function site(Request $request): ?string
+    {
+        $sites = OptionList::values('work_location');
+        $requested = $request->string('site')->toString();
+
+        if ($requested === 'all') {
+            return null;
+        }
+
+        return in_array($requested, $sites, true) ? $requested : ($sites[0] ?? null);
+    }
+
+    /**
+     * @return list<array{value: string, label: string}>
+     */
+    protected function siteOptions(): array
+    {
+        return OptionList::query()
+            ->category('work_location')
+            ->orderBy('sort_order')
+            ->get()
+            ->map(fn (OptionList $option) => ['value' => $option->value, 'label' => $option->label])
+            ->all();
     }
 
     protected function periodType(PayrollPeriod $period): string

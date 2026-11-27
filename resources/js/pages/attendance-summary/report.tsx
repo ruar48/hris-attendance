@@ -1,4 +1,4 @@
-import { Head, router } from '@inertiajs/react';
+import { Head, Link, router } from '@inertiajs/react';
 import { Download, Search } from 'lucide-react';
 import { useState } from 'react';
 
@@ -28,15 +28,25 @@ type EmployeeReport = {
 };
 
 type Props = {
-    employees: EmployeeReport[];
+    employees: {
+        data: EmployeeReport[];
+        current_page: number;
+        last_page: number;
+        total: number;
+        from: number | null;
+        to: number | null;
+        links: { url: string | null; label: string; active: boolean }[];
+    };
     start_date: string;
     end_date: string;
+    max_days: number;
     filters: {
         search: string;
     };
 };
 
-export default function AttendanceReportIndex({ employees, start_date, end_date, filters }: Props) {
+export default function AttendanceReportIndex({ employees: page, start_date, end_date, max_days, filters }: Props) {
+    const employees = page.data;
     const [range, setRange] = useState({ start_date, end_date });
     const [search, setSearch] = useState(filters.search ?? '');
 
@@ -56,7 +66,7 @@ export default function AttendanceReportIndex({ employees, start_date, end_date,
                 <div>
                     <h1 className="text-2xl font-bold text-slate-900">Attendance Report</h1>
                     <p className="mt-1 text-sm text-slate-500">
-                        Per-employee daily attendance card for the selected date range.
+                        Per-employee daily attendance card for the selected date range (up to {max_days} days).
                     </p>
                 </div>
 
@@ -244,6 +254,40 @@ export default function AttendanceReportIndex({ employees, start_date, end_date,
                         </div>
                     </section>
                 ))}
+
+                {page.total > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-500">
+                        <span>
+                            Showing {page.from}–{page.to} of {page.total} {page.total === 1 ? 'employee' : 'employees'}
+                        </span>
+                        {page.last_page > 1 && (
+                            <nav className="flex flex-wrap items-center gap-1" aria-label="Pagination">
+                                {page.links.map((link, index) =>
+                                    link.url === null ? (
+                                        <span
+                                            key={index}
+                                            className="rounded-lg px-3 py-1.5 text-sm text-slate-300"
+                                            dangerouslySetInnerHTML={{ __html: link.label }}
+                                        />
+                                    ) : (
+                                        <Link
+                                            key={index}
+                                            href={link.url}
+                                            preserveState
+                                            aria-current={link.active ? 'page' : undefined}
+                                            className={
+                                                link.active
+                                                    ? 'rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white'
+                                                    : 'rounded-lg px-3 py-1.5 text-sm text-slate-600 hover:bg-white hover:text-slate-900'
+                                            }
+                                            dangerouslySetInnerHTML={{ __html: link.label }}
+                                        />
+                                    ),
+                                )}
+                            </nav>
+                        )}
+                    </div>
+                )}
             </div>
         </>
     );

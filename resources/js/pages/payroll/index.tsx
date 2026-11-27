@@ -19,8 +19,11 @@ type Period = {
     thirteenth_installment: 1 | 2 | null;
     half: number;
     type: PeriodType;
+    can_run: boolean;
+    runs: { id: number; site: string | null }[];
     latest_run: {
-        id: number;
+        /** Null when the row sums several site runs. */
+        id: number | null;
         total_employees: number;
         total_payroll: number;
         total_deductions: number;
@@ -33,7 +36,10 @@ type Period = {
 type Props = {
     filters: {
         year: number;
+        /** The selected site's value, or "all". */
+        site: string;
     };
+    sites: { value: string; label: string }[];
     years: number[];
     summary: {
         cutoffs: number;
@@ -60,9 +66,33 @@ const monthNames = [
     'December',
 ];
 
-export default function PayrollIndex({ filters, years, summary, periods }: Props) {
-    function changeYear(year: number) {
-        router.get('/payroll', { year }, { preserveState: true, preserveScroll: true });
+export default function PayrollIndex({ filters, sites, years, summary, periods }: Props) {
+    const isAllSites = filters.site === 'all';
+    const siteLabel = isAllSites
+        ? 'all sites'
+        : (sites.find((option) => option.value === filters.site)?.label ?? filters.site);
+
+    function changeFilters(next: Partial<Props['filters']>) {
+        router.get(
+            '/payroll',
+            { ...filters, ...next },
+            { preserveState: true, preserveScroll: true },
+        );
+    }
+
+    function runPayroll(period: Period) {
+        const message = isAllSites
+            ? `Run ${period.name} for ALL sites at once?`
+            : `Run ${period.name} for ${siteLabel} only?`;
+
+        if (!window.confirm(message)) {
+            return;
+        }
+
+        router.post('/payroll/run', {
+            payroll_period_id: period.id,
+            site: filters.site,
+        });
     }
 
     return (
@@ -73,24 +103,45 @@ export default function PayrollIndex({ filters, years, summary, periods }: Props
                     <div>
                         <h1 className="text-2xl font-semibold text-slate-900">Payroll</h1>
                         <p className="mt-1 text-sm text-slate-500">
-                            Kinsenas cutoffs for {filters.year}. Encoded time sheets are resolved first,
-                            then earnings and deductions are applied automatically.
+                            Kinsenas cutoffs for {filters.year} ·{' '}
+                            <span className="font-medium text-slate-700">
+                                {isAllSites ? 'All sites' : siteLabel}
+                            </span>
+                            . Each site is run and paid on its own; encoded time sheets are resolved
+                            first, then earnings and deductions are applied automatically.
                         </p>
                     </div>
-                    <label className="flex w-full flex-col gap-1.5 text-sm md:w-44">
-                        <span className="font-medium text-slate-700">Year</span>
-                        <select
-                            value={filters.year}
-                            onChange={(e) => changeYear(Number(e.target.value))}
-                            className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400"
-                        >
-                            {years.map((year) => (
-                                <option key={year} value={year}>
-                                    {year}
-                                </option>
-                            ))}
-                        </select>
-                    </label>
+                    <div className="flex w-full flex-col gap-3 sm:flex-row md:w-auto">
+                        <label className="flex w-full flex-col gap-1.5 text-sm sm:w-60">
+                            <span className="font-medium text-slate-700">Site</span>
+                            <select
+                                value={filters.site}
+                                onChange={(e) => changeFilters({ site: e.target.value })}
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400"
+                            >
+                                {sites.map((option) => (
+                                    <option key={option.value} value={option.value}>
+                                        {option.label}
+                                    </option>
+                                ))}
+                                <option value="all">All sites</option>
+                            </select>
+                        </label>
+                        <label className="flex w-full flex-col gap-1.5 text-sm sm:w-44">
+                            <span className="font-medium text-slate-700">Year</span>
+                            <select
+                                value={filters.year}
+                                onChange={(e) => changeFilters({ year: Number(e.target.value) })}
+                                className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-400"
+                            >
+                                {years.map((year) => (
+                                    <option key={year} value={year}>
+                                        {year}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    </div>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -115,14 +166,14 @@ export default function PayrollIndex({ filters, years, summary, periods }: Props
                         icon={Wallet}
                         label="Total payroll"
                         value={formatPeso(summary.total_payroll)}
-                        hint={`${filters.year} gross (completed cutoffs)`}
+                        hint={`${filters.year} gross · ${siteLabel}`}
                         tone="emerald"
                     />
                     <SummaryCard
                         icon={Wallet}
                         label="Net payroll"
                         value={formatPeso(summary.net_payroll)}
-                        hint={`${filters.year} after deductions`}
+                        hint={`${filters.year} after deductions · ${siteLabel}`}
                         tone="cyan"
                     />
                 </div>
@@ -130,7 +181,7 @@ export default function PayrollIndex({ filters, years, summary, periods }: Props
                 <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     <div className="border-b border-slate-200 px-5 py-4">
                         <h2 className="text-lg font-semibold text-slate-900">
-                            {filters.year} Kinsena Schedule
+                            {filters.year} Kinsena Schedule · {isAllSites ? 'All sites' : siteLabel}
                         </h2>
                         <p className="text-sm text-slate-500">
                             1st kinsena = days 1–15 · 2nd kinsena = days 16–end · 13th month is
@@ -208,36 +259,51 @@ export default function PayrollIndex({ filters, years, summary, periods }: Props
                                                 <div className="flex justify-end gap-2">
                                                     <button
                                                         type="button"
-                                                        disabled={period.status === 'completed'}
-                                                        title={
-                                                            period.status === 'completed'
-                                                                ? 'Already processed — a cutoff can only be run once'
-                                                                : 'Run payroll for this cutoff'
-                                                        }
-                                                        onClick={() =>
-                                                            router.post('/payroll/run', {
-                                                                payroll_period_id: period.id,
-                                                            })
-                                                        }
+                                                        disabled={!period.can_run}
+                                                        title={runTitle(period, isAllSites, siteLabel)}
+                                                        onClick={() => runPayroll(period)}
                                                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-400"
                                                     >
                                                         <Play className="size-3.5" />
-                                                        {period.status === 'completed' ? 'Processed' : 'Run'}
+                                                        {period.can_run ? 'Run' : 'Processed'}
                                                     </button>
-                                                    {period.latest_run && (
+                                                    {period.runs.length === 1 && (
                                                         <button
                                                             type="button"
-                                                            title="View payslips"
+                                                            title={
+                                                                period.runs[0].site === null
+                                                                    ? 'View payslips (all-sites run)'
+                                                                    : `View payslips · ${period.runs[0].site}`
+                                                            }
                                                             onClick={() =>
-                                                                router.visit(
-                                                                    `/payroll/${period.latest_run!.id}`,
-                                                                )
+                                                                router.visit(`/payroll/${period.runs[0].id}`)
                                                             }
                                                             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                                                         >
                                                             <Eye className="size-3.5" />
                                                             Payslips
                                                         </button>
+                                                    )}
+                                                    {period.runs.length > 1 && (
+                                                        <select
+                                                            value=""
+                                                            aria-label="View payslips by site"
+                                                            onChange={(e) => {
+                                                                if (e.target.value) {
+                                                                    router.visit(`/payroll/${e.target.value}`);
+                                                                }
+                                                            }}
+                                                            className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                                                        >
+                                                            <option value="">
+                                                                Payslips ({period.runs.length} sites)…
+                                                            </option>
+                                                            {period.runs.map((run) => (
+                                                                <option key={run.id} value={run.id}>
+                                                                    {run.site ?? 'All sites'}
+                                                                </option>
+                                                            ))}
+                                                        </select>
                                                     )}
                                                 </div>
                                             </td>
@@ -323,16 +389,33 @@ function TypeBadge({ type }: { type: PeriodType }) {
     );
 }
 
+function runTitle(period: Period, isAllSites: boolean, siteLabel: string): string {
+    if (period.can_run) {
+        return isAllSites ? 'Run payroll for every site at once' : `Run payroll for ${siteLabel} only`;
+    }
+
+    if (isAllSites) {
+        return period.status === 'completed'
+            ? 'Already processed for every site'
+            : 'Some sites are already paid — pick each remaining site in the Site filter to run it';
+    }
+
+    return period.runs[0]?.site === null
+        ? 'Already paid by an all-sites run'
+        : `Already processed for ${siteLabel} — a site can only be run once per cutoff`;
+}
+
 function StatusBadge({ status }: { status: string }) {
-    const completed = status === 'completed';
+    const styles: Record<string, string> = {
+        completed: 'bg-emerald-100 text-emerald-700',
+        partial: 'bg-blue-100 text-blue-700',
+    };
 
     return (
         <span
             className={cn(
                 'inline-flex rounded-full px-2.5 py-1 text-xs font-medium capitalize',
-                completed
-                    ? 'bg-emerald-100 text-emerald-700'
-                    : 'bg-amber-100 text-amber-700',
+                styles[status] ?? 'bg-amber-100 text-amber-700',
             )}
         >
             {status}

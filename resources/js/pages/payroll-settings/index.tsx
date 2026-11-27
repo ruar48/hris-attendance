@@ -37,6 +37,11 @@ export default function PayrollSettingsPage({ settings }: Props) {
         cash_advance_max_deduction: Number(settings.cash_advance_max_deduction ?? 1000),
         cash_advance_auto_deduct: toBool(settings.cash_advance_auto_deduct),
 
+        sss_employee_rate: Number(settings.sss_employee_rate ?? 5),
+        philhealth_employee_rate: Number(settings.philhealth_employee_rate ?? 2.5),
+        pagibig_employee_rate: Number(settings.pagibig_employee_rate ?? 2),
+        pagibig_low_income_rate: Number(settings.pagibig_low_income_rate ?? 1),
+
         auto_13th_month: toBool(settings.auto_13th_month),
         thirteenth_month_divisor: Number(settings.thirteenth_month_divisor ?? 12),
     });
@@ -407,23 +412,42 @@ export default function PayrollSettingsPage({ settings }: Props) {
                         icon={PiggyBank}
                         title="Government Benefits"
                         tone="indigo"
-                        description="Statutory rates — computed automatically per the official schedules, not editable here."
+                        description="Employee share as a percent of the monthly salary base. Defaults follow the current official rates."
                     >
+                        <PercentField
+                            label="SSS rate"
+                            hint="Of the Monthly Salary Credit (monthly comp rounded to the nearest ₱500, floor ₱5,000, cap ₱35,000). Official: 5%."
+                            value={form.data.sss_employee_rate}
+                            onChange={(v) => form.setData('sss_employee_rate', v)}
+                            error={form.errors.sss_employee_rate}
+                        />
+                        <PercentField
+                            label="PhilHealth rate"
+                            hint="Of monthly basic salary (floor ₱10,000, cap ₱100,000). Official: 2.5%."
+                            value={form.data.philhealth_employee_rate}
+                            onChange={(v) => form.setData('philhealth_employee_rate', v)}
+                            error={form.errors.philhealth_employee_rate}
+                        />
+                        <div className="grid gap-3 sm:grid-cols-2">
+                            <PercentField
+                                label="Pag-IBIG rate"
+                                hint={`Of monthly comp, capped at a ₱10,000 base — max ₱${(
+                                    (10000 * form.data.pagibig_employee_rate) /
+                                    100
+                                ).toLocaleString()}/month. Official: 2%.`}
+                                value={form.data.pagibig_employee_rate}
+                                onChange={(v) => form.setData('pagibig_employee_rate', v)}
+                                error={form.errors.pagibig_employee_rate}
+                            />
+                            <PercentField
+                                label="Pag-IBIG rate (comp ≤ ₱1,500)"
+                                hint="Used instead for low earners. Official: 1%."
+                                value={form.data.pagibig_low_income_rate}
+                                onChange={(v) => form.setData('pagibig_low_income_rate', v)}
+                                error={form.errors.pagibig_low_income_rate}
+                            />
+                        </div>
                         <div className="space-y-2 text-sm text-slate-600">
-                            <p>
-                                <span className="font-semibold text-slate-800">SSS:</span> 5% of the
-                                Monthly Salary Credit (monthly comp rounded to the nearest ₱500,
-                                floor ₱5,000, cap ₱35,000).
-                            </p>
-                            <p>
-                                <span className="font-semibold text-slate-800">PhilHealth:</span>{' '}
-                                2.5% of monthly basic salary (floor ₱10,000, cap ₱100,000).
-                            </p>
-                            <p>
-                                <span className="font-semibold text-slate-800">Pag-IBIG:</span> 2%
-                                of monthly comp, capped at a ₱10,000 base (1% if comp is ₱1,500 or
-                                less) — max ₱200/month.
-                            </p>
                             <p className="text-xs text-slate-400">
                                 Each kinsena payslip deducts half of the monthly amount. See{' '}
                                 <Link href="/government-benefits" className="underline">
@@ -503,6 +527,40 @@ function Field({
             {children}
             {hint && <span className="mt-1 block text-xs text-slate-500">{hint}</span>}
         </label>
+    );
+}
+
+function PercentField({
+    label,
+    hint,
+    value,
+    onChange,
+    error,
+}: {
+    label: string;
+    hint?: string;
+    value: number;
+    onChange: (value: number) => void;
+    error?: string;
+}) {
+    return (
+        <Field label={label} hint={hint}>
+            <div className="relative">
+                <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    max={100}
+                    className={`${inputClass} pr-9`}
+                    value={value}
+                    onChange={(e) => onChange(Number(e.target.value))}
+                />
+                <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-slate-400">
+                    %
+                </span>
+            </div>
+            {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
+        </Field>
     );
 }
 
