@@ -12,7 +12,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { formatPeso } from '@/lib/money';
-import { ADJUSTMENT_FIELDS, BENEFIT_FIELDS, WAREHOUSE_SUBSIDY_FIELDS } from '@/lib/payslip-fields';
+import { ADJUSTMENT_FIELDS, DEDUCTION_FIELDS, WAREHOUSE_SUBSIDY_FIELDS } from '@/lib/payslip-fields';
 import type { PayslipAmountField } from '@/lib/payslip-fields';
 import type { PayslipPdfData } from '@/lib/payslip-pdf';
 
@@ -105,7 +105,7 @@ export default function PayrollShow({ run, payslips }: Props) {
                 <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">
                     Each PDF page includes <strong>Employee copy</strong> (top) and{' '}
                     <strong>HR copy</strong> (bottom), ready to cut and file. Use{' '}
-                    <strong>Edit</strong> on a row to enter the SSS, PhilHealth and Pag-IBIG deductions,
+                    <strong>Edit</strong> on a row to enter the Late, SSS, PhilHealth and Pag-IBIG deductions,
                     Adjustments (added to net pay) and the Warehouse Subsidy (listed under net pay).
                 </div>
 
@@ -297,7 +297,7 @@ PayrollShow.layout = {
 
 type AmountForm = Record<PayslipAmountField, string>;
 
-const ALL_AMOUNT_FIELDS = [...BENEFIT_FIELDS, ...ADJUSTMENT_FIELDS, ...WAREHOUSE_SUBSIDY_FIELDS];
+const ALL_AMOUNT_FIELDS = [...DEDUCTION_FIELDS, ...ADJUSTMENT_FIELDS, ...WAREHOUSE_SUBSIDY_FIELDS];
 
 function toForm(payslip: Payslip): AmountForm {
     return Object.fromEntries(
@@ -325,8 +325,8 @@ function AdjustmentsForm({
     const adjustments = sumOf(form, ADJUSTMENT_FIELDS);
     const subsidy = sumOf(form, WAREHOUSE_SUBSIDY_FIELDS);
     const isThirteenthMonth = payslip.thirteenth_month > 0 && payslip.basic_pay === 0;
-    const savedBenefits = BENEFIT_FIELDS.reduce((sum, { key }) => sum + payslip[key], 0);
-    const deductions = payslip.total_deductions - savedBenefits + sumOf(form, BENEFIT_FIELDS);
+    const savedDeductions = DEDUCTION_FIELDS.reduce((sum, { key }) => sum + payslip[key], 0);
+    const deductions = payslip.total_deductions - savedDeductions + sumOf(form, DEDUCTION_FIELDS);
     const netPay = payslip.total_earnings - deductions + adjustments;
 
     function submit(event: FormEvent) {
@@ -380,9 +380,9 @@ function AdjustmentsForm({
                         Deductions{' '}
                         <span className="font-normal text-slate-400 normal-case">— for this payslip</span>
                     </legend>
-                    <div className="grid gap-3 sm:grid-cols-3">{BENEFIT_FIELDS.map(renderField)}</div>
+                    <div className="grid gap-3 sm:grid-cols-2">{DEDUCTION_FIELDS.map(renderField)}</div>
                     <div className="flex justify-between text-sm text-slate-600">
-                        <span>Total Deductions (incl. lates, absences, cash advance)</span>
+                        <span>Total Deductions (incl. undertime, absences, cash advance)</span>
                         <span className="font-semibold text-red-700">{formatPeso(deductions)}</span>
                     </div>
                 </fieldset>

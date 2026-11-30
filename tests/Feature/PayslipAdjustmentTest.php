@@ -154,3 +154,21 @@ test('a 13th-month payslip takes no government deductions', function () {
 
     expect((float) $this->payslip->fresh()->sss)->toBe(375.0);
 });
+
+test('a typed late deduction replaces the computed one and can be cleared', function () {
+    payableSlip($this->payslip);
+    $url = route('payroll.payslips.adjustments.update', [$this->run, $this->payslip]);
+
+    $this->patch($url, ['late_deduction' => 120.75])->assertSessionHasNoErrors();
+
+    // 712.50 − 50 + 120.75
+    expect((float) $this->payslip->fresh()->late_deduction)->toBe(120.75)
+        ->and((float) $this->payslip->fresh()->total_deductions)->toBe(783.25)
+        ->and((float) $this->payslip->fresh()->net_pay)->toBe(6716.75);
+
+    $this->patch($url, ['late_deduction' => 0])->assertSessionHasNoErrors();
+
+    expect((float) $this->payslip->fresh()->total_deductions)->toBe(662.5)
+        ->and((float) $this->payslip->fresh()->net_pay)->toBe(6837.5)
+        ->and((float) $this->run->fresh()->total_deductions)->toBe(662.5);
+});

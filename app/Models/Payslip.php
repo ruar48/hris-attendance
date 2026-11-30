@@ -18,12 +18,13 @@ class Payslip extends Model
     ];
 
     /**
-     * Government deductions. Computed by the run, but HR may type the actual
+     * Late and government deductions. Computed by the run, but HR may type the actual
      * amounts over them for that payslip.
      *
      * @var array<string, string>
      */
-    public const BENEFIT_FIELDS = [
+    public const DEDUCTION_FIELDS = [
+        'late_deduction' => 'Late',
         'sss' => 'SSS',
         'philhealth' => 'PhilHealth',
         'pagibig' => 'Pag-IBIG',
@@ -111,7 +112,7 @@ class Payslip extends Model
     }
 
     /**
-     * Set the government deduction, adjustment and warehouse subsidy amounts
+     * Set the deduction, adjustment and warehouse subsidy amounts
      * that were given, then recompute their totals and net pay (earnings − deductions + adjustments).
      *
      * @param  array<string, float|int|string|null>  $amounts
@@ -120,7 +121,7 @@ class Payslip extends Model
     {
         // Move total deductions by the change only, leaving every other
         // deduction on the payslip as it is.
-        foreach (array_keys(self::BENEFIT_FIELDS) as $field) {
+        foreach (array_keys(self::DEDUCTION_FIELDS) as $field) {
             if (array_key_exists($field, $amounts)) {
                 $amount = round((float) ($amounts[$field] ?? 0), 2);
                 $this->total_deductions = round((float) $this->total_deductions + $amount - (float) $this->{$field}, 2);
