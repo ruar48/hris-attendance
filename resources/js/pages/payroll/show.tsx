@@ -12,7 +12,7 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import { formatPeso } from '@/lib/money';
-import { ADJUSTMENT_FIELDS, WAREHOUSE_SUBSIDY_FIELDS } from '@/lib/payslip-fields';
+import { ADJUSTMENT_FIELDS, BENEFIT_FIELDS, WAREHOUSE_SUBSIDY_FIELDS } from '@/lib/payslip-fields';
 import type { PayslipAmountField } from '@/lib/payslip-fields';
 import type { PayslipPdfData } from '@/lib/payslip-pdf';
 
@@ -105,8 +105,8 @@ export default function PayrollShow({ run, payslips }: Props) {
                 <div className="rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">
                     Each PDF page includes <strong>Employee copy</strong> (top) and{' '}
                     <strong>HR copy</strong> (bottom), ready to cut and file. Use{' '}
-                    <strong>Edit</strong> on a row to enter Adjustments (added to net pay) and the
-                    Warehouse Subsidy (listed under net pay).
+                    <strong>Edit</strong> on a row to enter the SSS, PhilHealth and Pag-IBIG deductions,
+                    Adjustments (added to net pay) and the Warehouse Subsidy (listed under net pay).
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -240,7 +240,7 @@ export default function PayrollShow({ run, payslips }: Props) {
                                                     onClick={() => setEditing(payslip)}
                                                     disabled={busy !== null}
                                                     className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:border-violet-300 hover:bg-violet-50 hover:text-violet-700 disabled:opacity-60"
-                                                    title="Edit adjustments and warehouse subsidy"
+                                                    title="Edit deductions, adjustments and warehouse subsidy"
                                                 >
                                                     <Pencil className="size-3.5" />
                                                     Edit
@@ -297,7 +297,7 @@ PayrollShow.layout = {
 
 type AmountForm = Record<PayslipAmountField, string>;
 
-const ALL_AMOUNT_FIELDS = [...ADJUSTMENT_FIELDS, ...WAREHOUSE_SUBSIDY_FIELDS];
+const ALL_AMOUNT_FIELDS = [...BENEFIT_FIELDS, ...ADJUSTMENT_FIELDS, ...WAREHOUSE_SUBSIDY_FIELDS];
 
 function toForm(payslip: Payslip): AmountForm {
     return Object.fromEntries(
@@ -324,7 +324,10 @@ function AdjustmentsForm({
 
     const adjustments = sumOf(form, ADJUSTMENT_FIELDS);
     const subsidy = sumOf(form, WAREHOUSE_SUBSIDY_FIELDS);
-    const netPay = payslip.total_earnings - payslip.total_deductions + adjustments;
+    const isThirteenthMonth = payslip.thirteenth_month > 0 && payslip.basic_pay === 0;
+    const savedBenefits = BENEFIT_FIELDS.reduce((sum, { key }) => sum + payslip[key], 0);
+    const deductions = payslip.total_deductions - savedBenefits + sumOf(form, BENEFIT_FIELDS);
+    const netPay = payslip.total_earnings - deductions + adjustments;
 
     function submit(event: FormEvent) {
         event.preventDefault();
@@ -365,11 +368,25 @@ function AdjustmentsForm({
     return (
         <form onSubmit={submit} className="flex flex-col gap-5">
             <DialogHeader>
-                <DialogTitle>Adjustments &amp; Warehouse Subsidy</DialogTitle>
+                <DialogTitle>Edit Payslip Amounts</DialogTitle>
                 <DialogDescription>
                     {payslip.employee_name} · {payslip.employee_code}
                 </DialogDescription>
             </DialogHeader>
+
+            {!isThirteenthMonth && (
+                <fieldset className="flex flex-col gap-3">
+                    <legend className="mb-2 text-xs font-semibold tracking-wide text-red-700 uppercase">
+                        Deductions{' '}
+                        <span className="font-normal text-slate-400 normal-case">— for this payslip</span>
+                    </legend>
+                    <div className="grid gap-3 sm:grid-cols-3">{BENEFIT_FIELDS.map(renderField)}</div>
+                    <div className="flex justify-between text-sm text-slate-600">
+                        <span>Total Deductions (incl. lates, absences, cash advance)</span>
+                        <span className="font-semibold text-red-700">{formatPeso(deductions)}</span>
+                    </div>
+                </fieldset>
+            )}
 
             <fieldset className="flex flex-col gap-3">
                 <legend className="mb-2 text-xs font-semibold tracking-wide text-violet-700 uppercase">

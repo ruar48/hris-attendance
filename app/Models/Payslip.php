@@ -18,6 +18,18 @@ class Payslip extends Model
     ];
 
     /**
+     * Government deductions. Computed by the run, but HR may type the actual
+     * amounts over them for that payslip.
+     *
+     * @var array<string, string>
+     */
+    public const BENEFIT_FIELDS = [
+        'sss' => 'SSS',
+        'philhealth' => 'PhilHealth',
+        'pagibig' => 'Pag-IBIG',
+    ];
+
+    /**
      * Warehouse subsidy: forklift diesel plus each warehouse's disbursement.
      * Released with the payslip but kept out of net pay (it is not salary).
      *
@@ -99,13 +111,23 @@ class Payslip extends Model
     }
 
     /**
-     * Set the adjustment and warehouse subsidy amounts, then recompute their
-     * totals and net pay (earnings − deductions + adjustments).
+     * Set the government deduction, adjustment and warehouse subsidy amounts
+     * that were given, then recompute their totals and net pay (earnings − deductions + adjustments).
      *
      * @param  array<string, float|int|string|null>  $amounts
      */
     public function applyAdjustments(array $amounts): void
     {
+        // Move total deductions by the change only, leaving every other
+        // deduction on the payslip as it is.
+        foreach (array_keys(self::BENEFIT_FIELDS) as $field) {
+            if (array_key_exists($field, $amounts)) {
+                $amount = round((float) ($amounts[$field] ?? 0), 2);
+                $this->total_deductions = round((float) $this->total_deductions + $amount - (float) $this->{$field}, 2);
+                $this->{$field} = $amount;
+            }
+        }
+
         foreach ([...array_keys(self::ADJUSTMENT_FIELDS), ...array_keys(self::WAREHOUSE_SUBSIDY_FIELDS)] as $field) {
             if (array_key_exists($field, $amounts)) {
                 $this->{$field} = round((float) ($amounts[$field] ?? 0), 2);

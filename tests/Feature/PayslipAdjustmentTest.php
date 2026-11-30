@@ -98,3 +98,59 @@ test('the payslip pdf renders with adjustments and warehouse subsidy', function 
         ->assertOk()
         ->assertHeader('content-type', 'application/pdf');
 });
+
+function payableSlip($payslip): void
+{
+    $payslip->update([
+        'late_deduction' => 50, 'undertime_deduction' => 0, 'absence_deduction' => 0, 'cash_advance_deduction' => 0,
+        'sss' => 375, 'philhealth' => 187.50, 'pagibig' => 100,
+        'total_earnings' => 7500, 'total_deductions' => 712.50, 'net_pay' => 6787.50,
+    ]);
+}
+
+test('typed government deductions replace the computed ones and update every total', function () {
+    payableSlip($this->payslip);
+
+    $this->patch(route('payroll.payslips.adjustments.update', [$this->run, $this->payslip]), [
+        'sss' => 500, 'philhealth' => 250.25, 'pagibig' => 0, 'allowance' => 100,
+    ])->assertRedirect()->assertSessionHasNoErrors();
+
+    $payslip = $this->payslip->fresh();
+
+    // 50 late + 500 + 250.25 + 0
+    expect((float) $payslip->sss)->toBe(500.0)
+        ->and((float) $payslip->pagibig)->toBe(0.0)
+        ->and((float) $payslip->total_deductions)->toBe(800.25)
+        ->and((float) $payslip->net_pay)->toBe(6799.75)
+        ->and((float) $this->run->fresh()->total_deductions)->toBe(800.25)
+        ->and((float) $this->run->fresh()->net_payroll)->toBe(6799.75);
+});
+
+test('editing only adjustments leaves the government deductions alone', function () {
+    payableSlip($this->payslip);
+
+    $this->patch(route('payroll.payslips.adjustments.update', [$this->run, $this->payslip]), ['allowance' => 100]);
+
+    expect((float) $this->payslip->fresh()->sss)->toBe(375.0)
+        ->and((float) $this->payslip->fresh()->total_deductions)->toBe(712.5);
+});
+
+test('typed deductions cannot be negative or exceed earnings', function () {
+    payableSlip($this->payslip);
+    $url = route('payroll.payslips.adjustments.update', [$this->run, $this->payslip]);
+
+    $this->patch($url, ['sss' => -1])->assertSessionHasErrors('sss');
+    $this->patch($url, ['sss' => 9000])->assertSessionHasErrors('sss');
+
+    expect((float) $this->payslip->fresh()->sss)->toBe(375.0)
+        ->and((float) $this->payslip->fresh()->net_pay)->toBe(6787.5);
+});
+
+test('a 13th-month payslip takes no government deductions', function () {
+    $this->run->period->update(['half' => PayrollCalculator::THIRTEENTH_MONTH_HALF]);
+    payableSlip($this->payslip);
+
+    $this->patch(route('payroll.payslips.adjustments.update', [$this->run, $this->payslip]), ['sss' => 500]);
+
+    expect((float) $this->payslip->fresh()->sss)->toBe(375.0);
+});

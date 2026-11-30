@@ -3,6 +3,13 @@
  * payslip-pdf.tsx so pages can use them without loading the PDF renderer.
  */
 
+/** Typed over the computed deductions (same list as Payslip::BENEFIT_FIELDS). */
+export const BENEFIT_FIELDS = [
+    { key: 'sss', label: 'SSS' },
+    { key: 'philhealth', label: 'PhilHealth' },
+    { key: 'pagibig', label: 'Pag-IBIG' },
+] as const;
+
 /** Added to net pay (same list as Payslip::ADJUSTMENT_FIELDS). */
 export const ADJUSTMENT_FIELDS = [
     { key: 'reimbursement', label: 'Reimbursement' },
@@ -20,5 +27,6 @@ export const WAREHOUSE_SUBSIDY_FIELDS = [
 ] as const;
 
 export type PayslipAmountField =
+    | (typeof BENEFIT_FIELDS)[number]['key']
     | (typeof ADJUSTMENT_FIELDS)[number]['key']
     | (typeof WAREHOUSE_SUBSIDY_FIELDS)[number]['key'];
