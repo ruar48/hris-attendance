@@ -417,3 +417,161 @@ test('turning auto deduct off collects nothing', function () {
 
     expect((float) $advance->fresh()->balance)->toBe(2000.0);
 });
+
+function kinsenaPeriod(int $month, int $half): PayrollPeriod
+{
+    $end = $half === 1 ? 15 : (int) date('t', mktime(0, 0, 0, $month, 1, 2026));
+
+    return PayrollPeriod::query()->create([
+        'name' => "Period {$month}-{$half}",
+        'year' => 2026,
+        'month' => $month,
+        'half' => $half,
+        'start_date' => sprintf('2026-%02d-%02d', $month, $half === 1 ? 1 : 16),
+        'end_date' => sprintf('2026-%02d-%02d', $month, $end),
+        'status' => 'pending',
+    ]);
+}
+
+function runKinsena(int $month, int $half): void
+{
+    $period = kinsenaPeriod($month, $half);
+    markPresent(test()->employee, $period);
+
+    app(PayrollCalculator::class)->run($period, syncAttendance: false);
+}
+
+test('an advance is not collected before its chosen start cutoff', function () {
+    // Borrowed on March 3, but HR set collection to start on the March 16–31 payroll.
+    $this->post(route('cash-advances.store'), [
+        'employee_id' => $this->employee->id,
+        'amount' => 2000,
+        'deduction_per_payroll' => 2000,
+        'deduct_starting' => '2026-03-16',
+        'released_at' => '2026-03-03',
+    ])->assertSessionHasNoErrors();
+
+    $advance = CashAdvance::query()->firstOrFail();
+    expect($advance->deduct_starting->toDateString())->toBe('2026-03-16');
+
+    runKinsena(3, 1); // March 1–15: too early
+
+    expect((float) $advance->fresh()->balance)->toBe(2000.0);
+
+    runKinsena(3, 2); // March 16–31: the whole advance comes off
+
+    expect((float) $advance->fresh()->balance)->toBe(0.0)
+        ->and($advance->fresh()->status)->toBe('paid');
+});
+
+test('without a chosen cutoff the next payday collects it', function () {
+    $this->post(route('cash-advances.store'), [
+        'employee_id' => $this->employee->id,
+        'amount' => 1000,
+        'deduction_per_payroll' => 1000,
+        'released_at' => '2026-03-20',
+    ])->assertSessionHasNoErrors();
+
+    $advance = CashAdvance::query()->firstOrFail();
+
+    // Released in the 16–31 cutoff, so that payroll is the first to collect.
+    expect($advance->deduct_starting->toDateString())->toBe('2026-03-16');
+
+    runKinsena(3, 2);
+
+    expect((float) $advance->fresh()->balance)->toBe(0.0);
+});
+
+test('any date in a cutoff snaps to the start of that cutoff', function () {
+    $this->post(route('cash-advances.store'), [
+        'employee_id' => $this->employee->id,
+        'amount' => 1000,
+        'deduct_starting' => '2026-04-22',
+        'released_at' => '2026-03-03',
+    ])->assertSessionHasNoErrors();
+
+    expect(CashAdvance::query()->firstOrFail()->deduct_starting->toDateString())->toBe('2026-04-16');
+});
+
+test('deduction cannot start before the advance was released', function () {
+    $this->post(route('cash-advances.store'), [
+        'employee_id' => $this->employee->id,
+        'amount' => 1000,
+        'deduct_starting' => '2026-02-01',
+        'released_at' => '2026-03-20',
+    ])->assertSessionHasErrors('deduct_starting');
+
+    expect(CashAdvance::query()->count())->toBe(0);
+});
+
+test('moving the start cutoff later postpones collection', function () {
+    $advance = CashAdvance::query()->create([
+        'employee_id' => $this->employee->id,
+        'amount' => 1000,
+        'balance' => 1000,
+        'deduction_per_payroll' => 500,
+        'deduct_starting' => '2026-03-01',
+        'released_at' => '2026-03-01',
+        'status' => 'active',
+    ]);
+
+    $this->put(route('cash-advances.update', $advance), [
+        'amount' => 1000,
+        'deduction_per_payroll' => 500,
+        'deduct_starting' => '2026-04-01',
+    ])->assertSessionHasNoErrors();
+
+    runKinsena(3, 1);
+    runKinsena(3, 2);
+
+    expect((float) $advance->fresh()->balance)->toBe(1000.0);
+
+    runKinsena(4, 1);
+
+    expect((float) $advance->fresh()->balance)->toBe(500.0);
+});
+
+test('an update that leaves out the start cutoff keeps it', function () {
+    $advance = CashAdvance::query()->create([
+        'employee_id' => $this->employee->id,
+        'amount' => 1000,
+        'balance' => 1000,
+        'deduct_starting' => '2026-05-16',
+        'released_at' => '2026-03-01',
+        'status' => 'active',
+    ]);
+
+    $this->put(route('cash-advances.update', $advance), [
+        'amount' => 1000,
+        'deduction_per_payroll' => 250,
+    ])->assertSessionHasNoErrors();
+
+    expect($advance->fresh()->deduct_starting->toDateString())->toBe('2026-05-16');
+});
+
+test('a later advance that is already due is collected while an earlier one waits', function () {
+    $waiting = CashAdvance::query()->create([
+        'employee_id' => $this->employee->id,
+        'amount' => 1000,
+        'balance' => 1000,
+        'deduction_per_payroll' => 1000,
+        'deduct_starting' => '2026-06-01',
+        'released_at' => '2026-03-01',
+        'status' => 'active',
+    ]);
+
+    $due = CashAdvance::query()->create([
+        'employee_id' => $this->employee->id,
+        'amount' => 300,
+        'balance' => 300,
+        'deduction_per_payroll' => 300,
+        'deduct_starting' => '2026-03-01',
+        'released_at' => '2026-03-05',
+        'status' => 'active',
+    ]);
+
+    runKinsena(3, 1);
+
+    expect((float) $waiting->fresh()->balance)->toBe(1000.0)
+        ->and((float) $due->fresh()->balance)->toBe(0.0);
+});

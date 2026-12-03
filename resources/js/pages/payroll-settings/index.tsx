@@ -11,6 +11,64 @@ function toBool(value: string | boolean | undefined): boolean {
     return value === true || value === '1' || value === 'true';
 }
 
+/** Which kinsena withholds a monthly government contribution. */
+type Schedule = 'split' | 'first' | 'second';
+
+const SCHEDULES: { value: Schedule; label: string; hint: string }[] = [
+    { value: 'split', label: 'Split', hint: 'Half on each cutoff' },
+    { value: 'first', label: '1st Kinsena', hint: 'All on 1–15' },
+    { value: 'second', label: 'End of month', hint: 'All on 16–end' },
+];
+
+function toSchedule(value: string | undefined): Schedule {
+    return value === 'first' || value === 'second' ? value : 'split';
+}
+
+function ScheduleField({
+    label,
+    value,
+    onChange,
+    error,
+}: {
+    label: string;
+    value: Schedule;
+    onChange: (value: Schedule) => void;
+    error?: string;
+}) {
+    return (
+        <div className="text-sm">
+            <span className="mb-1.5 block font-medium text-slate-700">{label}</span>
+            <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                {SCHEDULES.map((option) => (
+                    <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => onChange(option.value)}
+                        aria-pressed={value === option.value}
+                        className={
+                            value === option.value
+                                ? 'rounded-lg bg-white px-2 py-1.5 text-center shadow-sm'
+                                : 'rounded-lg px-2 py-1.5 text-center hover:bg-white/60'
+                        }
+                    >
+                        <span
+                            className={
+                                value === option.value
+                                    ? 'block font-medium text-indigo-700'
+                                    : 'block text-slate-600'
+                            }
+                        >
+                            {option.label}
+                        </span>
+                        <span className="block text-xs text-slate-400">{option.hint}</span>
+                    </button>
+                ))}
+            </div>
+            {error && <span className="mt-1 block text-xs text-rose-600">{error}</span>}
+        </div>
+    );
+}
+
 export default function PayrollSettingsPage({ settings }: Props) {
     const form = useForm({
         shift_start: settings.shift_start?.slice(0, 5) ?? '08:00',
@@ -41,6 +99,10 @@ export default function PayrollSettingsPage({ settings }: Props) {
         philhealth_employee_rate: Number(settings.philhealth_employee_rate ?? 2.5),
         pagibig_employee_rate: Number(settings.pagibig_employee_rate ?? 2),
         pagibig_low_income_rate: Number(settings.pagibig_low_income_rate ?? 1),
+
+        sss_deduct_on: toSchedule(settings.sss_deduct_on),
+        philhealth_deduct_on: toSchedule(settings.philhealth_deduct_on),
+        pagibig_deduct_on: toSchedule(settings.pagibig_deduct_on),
 
         auto_13th_month: toBool(settings.auto_13th_month),
         thirteenth_month_divisor: Number(settings.thirteenth_month_divisor ?? 12),
@@ -447,13 +509,40 @@ export default function PayrollSettingsPage({ settings }: Props) {
                                 error={form.errors.pagibig_low_income_rate}
                             />
                         </div>
-                        <div className="space-y-2 text-sm text-slate-600">
+                        <div className="space-y-3 border-t border-slate-100 pt-4">
+                            <div>
+                                <h3 className="text-sm font-semibold text-slate-800">
+                                    Which payroll deducts each contribution
+                                </h3>
+                                <p className="text-xs text-slate-400">
+                                    Split takes half of the monthly amount on each kinsena. Pick a
+                                    single cutoff to take the whole month there instead.
+                                </p>
+                            </div>
+                            <ScheduleField
+                                label="SSS"
+                                value={form.data.sss_deduct_on}
+                                onChange={(v) => form.setData('sss_deduct_on', v)}
+                                error={form.errors.sss_deduct_on}
+                            />
+                            <ScheduleField
+                                label="PhilHealth"
+                                value={form.data.philhealth_deduct_on}
+                                onChange={(v) => form.setData('philhealth_deduct_on', v)}
+                                error={form.errors.philhealth_deduct_on}
+                            />
+                            <ScheduleField
+                                label="Pag-IBIG"
+                                value={form.data.pagibig_deduct_on}
+                                onChange={(v) => form.setData('pagibig_deduct_on', v)}
+                                error={form.errors.pagibig_deduct_on}
+                            />
                             <p className="text-xs text-slate-400">
-                                Each kinsena payslip deducts half of the monthly amount. See{' '}
+                                See{' '}
                                 <Link href="/government-benefits" className="underline">
                                     Government Benefits
                                 </Link>{' '}
-                                for totals.
+                                for monthly totals.
                             </p>
                         </div>
                     </Section>

@@ -323,7 +323,7 @@ class PayrollCalculator
 
         // Contributions are based on the full monthly basic — a single absent
         // day does not change an employee's contribution bracket.
-        $gov = $this->governmentBenefits($employee);
+        $gov = $this->governmentBenefits($employee, $period);
 
         $totalEarnings = round(
             $basicPay + $holidayPay + $sundayRoute + $overtimePay + $nightDiffPay,
@@ -350,7 +350,7 @@ class PayrollCalculator
         );
 
         $collectible = max(0.0, round($totalEarnings - $mandatory, 2));
-        $cashAdvanceDeduction = $this->deductCashAdvance($employee, $collectible);
+        $cashAdvanceDeduction = $this->deductCashAdvance($employee, $period, $collectible);
 
         $totalDeductions = round($mandatory + $cashAdvanceDeduction, 2);
 
@@ -557,10 +557,13 @@ class PayrollCalculator
     }
 
     /**
+     * Only an advance whose "start deducting" cutoff has arrived is collected,
+     * so HR can release an advance today and choose which payroll takes it.
+     *
      * @param  float  $collectible  Pay left after mandatory deductions. The
      *                              advance may not take more than this.
      */
-    protected function deductCashAdvance(Employee $employee, float $collectible): float
+    protected function deductCashAdvance(Employee $employee, PayrollPeriod $period, float $collectible): float
     {
         if (! PayrollSetting::bool('cash_advance_auto_deduct') || $collectible <= 0) {
             return 0.0;
@@ -569,6 +572,7 @@ class PayrollCalculator
         $advance = CashAdvance::query()
             ->where('employee_id', $employee->id)
             ->active()
+            ->dueIn($period)
             ->orderBy('released_at')
             ->first();
 
@@ -626,22 +630,39 @@ class PayrollCalculator
 
     /**
      * Statutory contributions are computed on the employee's full monthly
-     * basic salary (brackets are defined per month, not per cutoff), then
-     * split evenly across the two kinsena payslips.
+     * basic salary (brackets are defined per month, not per cutoff). Payroll
+     * Settings decide which kinsena collects each one: split evenly across
+     * both, or the whole month on the 1st (1–15) or the 2nd (16–end) cutoff.
      *
      * @return array{sss: float, philhealth: float, pagibig: float}
      */
-    protected function governmentBenefits(Employee $employee): array
+    protected function governmentBenefits(Employee $employee, PayrollPeriod $period): array
     {
         // Monthly equivalent for any salary type (daily rate × 26 working
         // days for daily staff — the usual factor for a six-day work week).
         $monthlyBasic = $employee->monthlyRate();
+        $half = (int) ($period->half ?? 1);
 
         return [
-            'sss' => round($this->sssEmployeeShare($monthlyBasic) / 2, 2),
-            'philhealth' => round($this->philhealthEmployeeShare($monthlyBasic) / 2, 2),
-            'pagibig' => round($this->pagibigEmployeeShare($monthlyBasic) / 2, 2),
+            'sss' => $this->shareForCutoff($this->sssEmployeeShare($monthlyBasic), 'sss_deduct_on', $half),
+            'philhealth' => $this->shareForCutoff($this->philhealthEmployeeShare($monthlyBasic), 'philhealth_deduct_on', $half),
+            'pagibig' => $this->shareForCutoff($this->pagibigEmployeeShare($monthlyBasic), 'pagibig_deduct_on', $half),
         ];
+    }
+
+    /**
+     * How much of a monthly contribution this kinsena withholds.
+     *
+     * @param  string  $settingKey  One of the *_deduct_on settings:
+     *                              split | first | second.
+     */
+    protected function shareForCutoff(float $monthly, string $settingKey, int $half): float
+    {
+        return match (PayrollSetting::contributionSchedule($settingKey)) {
+            'first' => $half === 1 ? round($monthly, 2) : 0.0,
+            'second' => $half === 2 ? round($monthly, 2) : 0.0,
+            default => round($monthly / 2, 2),
+        };
     }
 
     /**

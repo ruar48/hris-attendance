@@ -61,6 +61,13 @@ class PayrollSetting extends Model
             'pagibig_employee_rate' => '2',
             'pagibig_low_income_rate' => '1', // when monthly comp ≤ ₱1,500
 
+            // Which kinsena withholds each monthly contribution:
+            // split = half on each cutoff, first = all on 1–15,
+            // second = all on 16–end of month.
+            'sss_deduct_on' => 'split',
+            'philhealth_deduct_on' => 'split',
+            'pagibig_deduct_on' => 'split',
+
             // Pay schedule: kinsenas (semi-monthly / quincena) only
             'payroll_frequency' => 'kinsenas',
 
@@ -68,6 +75,20 @@ class PayrollSetting extends Model
             'auto_13th_month' => '1',
             'thirteenth_month_divisor' => '12', // total basic earned in the year ÷ this
         ];
+    }
+
+    /** Allowed values for the *_deduct_on contribution settings. */
+    public const CONTRIBUTION_SCHEDULES = ['split', 'first', 'second'];
+
+    /**
+     * Which kinsena collects a contribution, falling back to an even split
+     * for anything unexpected in the database.
+     */
+    public static function contributionSchedule(string $key): string
+    {
+        $value = (string) static::getValue($key);
+
+        return in_array($value, self::CONTRIBUTION_SCHEDULES, true) ? $value : 'split';
     }
 
     public static function isKinsenas(): bool

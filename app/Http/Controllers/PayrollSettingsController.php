@@ -46,6 +46,10 @@ class PayrollSettingsController extends Controller
             'pagibig_employee_rate' => ['required', 'numeric', 'min:0', 'max:100'],
             'pagibig_low_income_rate' => ['required', 'numeric', 'min:0', 'max:100'],
 
+            'sss_deduct_on' => ['required', 'in:split,first,second'],
+            'philhealth_deduct_on' => ['required', 'in:split,first,second'],
+            'pagibig_deduct_on' => ['required', 'in:split,first,second'],
+
             'auto_13th_month' => ['required', 'boolean'],
             'thirteenth_month_divisor' => ['required', 'integer', 'min:1', 'max:24'],
         ]);
