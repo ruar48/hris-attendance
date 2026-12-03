@@ -104,6 +104,8 @@ type Props = {
     employees: EmployeeOption[];
     defaultDeduction: number;
     autoDeduct: boolean;
+    /** Payroll Settings → Cash Advance → Default deduction. */
+    defaultMode: Plan;
 };
 
 export default function CashAdvancesIndex({
@@ -111,9 +113,10 @@ export default function CashAdvancesIndex({
     employees,
     defaultDeduction,
     autoDeduct,
+    defaultMode,
 }: Props) {
     const [editing, setEditing] = useState<Advance | null>(null);
-    const [plan, setPlan] = useState<Plan>('instalments');
+    const [plan, setPlan] = useState<Plan>(defaultMode);
 
     const blankForm = {
         employee_id: employees[0]?.id?.toString() ?? '',
@@ -130,8 +133,11 @@ export default function CashAdvancesIndex({
     // collected some of it, what's left to clear is the balance, not the amount.
     const owed =
         editing && editing.amount_locked ? editing.balance : Number(form.data.amount) || 0;
+    // A blank instalment falls back to the settings default, which may itself
+    // be "the whole balance in one cutoff".
+    const fallbackInstalment = defaultMode === 'full' ? owed : defaultDeduction;
     const instalment =
-        plan === 'full' ? owed : Number(form.data.deduction_per_payroll) || defaultDeduction;
+        plan === 'full' ? owed : Number(form.data.deduction_per_payroll) || fallbackInstalment;
     const runs = instalment > 0 ? Math.ceil(owed / instalment) : 0;
 
     // Payroll can start collecting from the cutoff the money was released in.
@@ -160,7 +166,7 @@ export default function CashAdvancesIndex({
     const cancelEdit = () => {
         form.setData({ ...blankForm });
         form.clearErrors();
-        setPlan('instalments');
+        setPlan(defaultMode);
         setEditing(null);
     };
 
@@ -178,9 +184,11 @@ export default function CashAdvancesIndex({
             notes: advance.notes ?? '',
         });
         setPlan(
-            advance.deduction_per_payroll !== null && advance.deduction_per_payroll >= owedNow
-                ? 'full'
-                : 'instalments',
+            advance.deduction_per_payroll === null
+                ? defaultMode
+                : advance.deduction_per_payroll >= owedNow
+                  ? 'full'
+                  : 'instalments',
         );
         form.clearErrors();
         setEditing(advance);
@@ -223,9 +231,19 @@ export default function CashAdvancesIndex({
                     <p className="mt-1 text-sm text-slate-500">
                         {autoDeduct ? (
                             <>
-                                Payroll deducts <strong>{formatPeso(defaultDeduction)}</strong> per run by
-                                default. Choose which payroll starts collecting each advance, and whether
-                                it comes off all at once or in instalments.
+                                {defaultMode === 'full' ? (
+                                    <>
+                                        By default payroll deducts the <strong>whole advance</strong> in
+                                        one cutoff.
+                                    </>
+                                ) : (
+                                    <>
+                                        Payroll deducts <strong>{formatPeso(defaultDeduction)}</strong> per
+                                        run by default.
+                                    </>
+                                )}{' '}
+                                Choose which payroll starts collecting each advance, and whether it comes
+                                off all at once or in instalments.
                             </>
                         ) : (
                             <>
@@ -402,7 +420,12 @@ export default function CashAdvancesIndex({
                                     className="w-full rounded-xl border border-slate-200 px-3 py-2.5"
                                     value={form.data.deduction_per_payroll}
                                     onChange={(e) => form.setData('deduction_per_payroll', e.target.value)}
-                                    placeholder={`Default: ${formatPeso(defaultDeduction)}`}
+                                    placeholder={
+                                        defaultMode === 'full'
+                                            ? 'Amount per payroll'
+                                            : `Default: ${formatPeso(defaultDeduction)}`
+                                    }
+                                    required={defaultMode === 'full'}
                                 />
                                 {form.errors.deduction_per_payroll ? (
                                     <span className="mt-1 block text-xs text-rose-600">
@@ -492,7 +515,9 @@ export default function CashAdvancesIndex({
                                             {formatPeso(advance.effective_deduction)}
                                         </span>
                                         {advance.deduction_per_payroll === null ? (
-                                            <span className="block text-xs text-slate-400">default</span>
+                                            <span className="block text-xs text-slate-400">
+                                                {defaultMode === 'full' ? 'all at once (default)' : 'default'}
+                                            </span>
                                         ) : (
                                             advance.deduction_per_payroll >=
                                                 (advance.amount_locked ? advance.balance : advance.amount) && (

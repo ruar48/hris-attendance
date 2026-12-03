@@ -575,3 +575,83 @@ test('a later advance that is already due is collected while an earlier one wait
     expect((float) $waiting->fresh()->balance)->toBe(1000.0)
         ->and((float) $due->fresh()->balance)->toBe(0.0);
 });
+
+test('with "deduct all in one cutoff" a 5k advance comes off the next cutoff in full', function () {
+    PayrollSetting::setValue('cash_advance_deduct_mode', 'full');
+
+    // No per-payroll amount of its own, so it follows the setting.
+    $this->post(route('cash-advances.store'), [
+        'employee_id' => $this->employee->id,
+        'amount' => 5000,
+        'released_at' => '2026-03-03',
+    ])->assertSessionHasNoErrors();
+
+    $advance = CashAdvance::query()->firstOrFail();
+
+    expect($advance->deduction_per_payroll)->toBeNull()
+        ->and($advance->instalmentPerPayroll())->toBe(5000.0);
+
+    $period = kinsenaPeriod(3, 1);
+    markPresent($this->employee, $period);
+    $run = app(PayrollCalculator::class)->run($period, syncAttendance: false);
+
+    expect((float) $run->payslips()->firstOrFail()->cash_advance_deduction)->toBe(5000.0)
+        ->and((float) $advance->fresh()->balance)->toBe(0.0)
+        ->and($advance->fresh()->status)->toBe('paid');
+});
+
+test('in full mode, what one payslip cannot cover carries to the next cutoff', function () {
+    PayrollSetting::setValue('cash_advance_deduct_mode', 'full');
+
+    // Far more than half a month of ₱15,000 pay can cover.
+    $advance = CashAdvance::query()->create([
+        'employee_id' => $this->employee->id,
+        'amount' => 20000,
+        'balance' => 20000,
+        'deduct_starting' => '2026-03-01',
+        'released_at' => '2026-03-01',
+        'status' => 'active',
+    ]);
+
+    runKinsena(3, 1);
+
+    $left = (float) $advance->fresh()->balance;
+    expect($left)->toBeGreaterThan(0.0)->toBeLessThan(20000.0);
+
+    runKinsena(3, 2);
+
+    expect((float) $advance->fresh()->balance)->toBeLessThan($left);
+});
+
+test('an advance with its own instalment ignores the full-deduction setting', function () {
+    PayrollSetting::setValue('cash_advance_deduct_mode', 'full');
+
+    $advance = CashAdvance::query()->create([
+        'employee_id' => $this->employee->id,
+        'amount' => 5000,
+        'balance' => 5000,
+        'deduction_per_payroll' => 1000,
+        'deduct_starting' => '2026-03-01',
+        'released_at' => '2026-03-01',
+        'status' => 'active',
+    ]);
+
+    runKinsena(3, 1);
+
+    expect((float) $advance->fresh()->balance)->toBe(4000.0);
+});
+
+test('the default deduction mode is saved from payroll settings', function () {
+    $payload = PayrollSetting::allValues();
+    $payload['shift_start'] = substr($payload['shift_start'], 0, 5);
+    $payload['shift_end'] = substr($payload['shift_end'], 0, 5);
+    $payload['cash_advance_deduct_mode'] = 'full';
+
+    $this->put('/payroll-settings', $payload)->assertSessionHasNoErrors();
+
+    expect(PayrollSetting::cashAdvanceDeductsInFull())->toBeTrue();
+
+    $payload['cash_advance_deduct_mode'] = 'everything';
+
+    $this->put('/payroll-settings', $payload)->assertSessionHasErrors('cash_advance_deduct_mode');
+});

@@ -42,13 +42,18 @@ class CashAdvance extends Model
     /**
      * How much to take off this advance each payroll run.
      *
-     * Falls back to the payroll-settings default (a monthly cap, so half of it
-     * lands on each kinsena run) when this advance has no instalment of its own.
+     * Falls back to the payroll-settings default when this advance has no
+     * instalment of its own: either the whole remaining balance in one cutoff,
+     * or the monthly cap with half of it landing on each kinsena run.
      */
     public function instalmentPerPayroll(): float
     {
         if ($this->deduction_per_payroll !== null) {
             return (float) $this->deduction_per_payroll;
+        }
+
+        if (PayrollSetting::cashAdvanceDeductsInFull()) {
+            return (float) $this->balance;
         }
 
         return round(PayrollSetting::float('cash_advance_max_deduction') / 2, 2);

@@ -52,6 +52,10 @@ class PayrollSetting extends Model
             // Cash advance deduction per payroll run
             'cash_advance_max_deduction' => '1000',
             'cash_advance_auto_deduct' => '1',
+            // instalments = cash_advance_max_deduction ÷ 2 per kinsena;
+            // full = the whole remaining balance on the first cutoff it is due.
+            // Advances with their own per-payroll amount ignore this.
+            'cash_advance_deduct_mode' => 'instalments',
 
             // Government benefits — employee share, stored as percentages.
             // The salary bases (SSS MSC brackets, PhilHealth floor/ceiling,
@@ -89,6 +93,12 @@ class PayrollSetting extends Model
         $value = (string) static::getValue($key);
 
         return in_array($value, self::CONTRIBUTION_SCHEDULES, true) ? $value : 'split';
+    }
+
+    /** Whether advances without their own amount are deducted in one cutoff. */
+    public static function cashAdvanceDeductsInFull(): bool
+    {
+        return (string) static::getValue('cash_advance_deduct_mode') === 'full';
     }
 
     public static function isKinsenas(): bool

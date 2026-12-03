@@ -52,6 +52,7 @@ class CashAdvanceController extends Controller
                 ->get(['id', 'employee_code', 'first_name', 'last_name']),
             'defaultDeduction' => round(PayrollSetting::float('cash_advance_max_deduction') / 2, 2),
             'autoDeduct' => PayrollSetting::bool('cash_advance_auto_deduct'),
+            'defaultMode' => PayrollSetting::cashAdvanceDeductsInFull() ? 'full' : 'instalments',
         ]);
     }
 

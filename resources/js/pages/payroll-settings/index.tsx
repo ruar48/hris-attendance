@@ -94,6 +94,9 @@ export default function PayrollSettingsPage({ settings }: Props) {
 
         cash_advance_max_deduction: Number(settings.cash_advance_max_deduction ?? 1000),
         cash_advance_auto_deduct: toBool(settings.cash_advance_auto_deduct),
+        cash_advance_deduct_mode: (settings.cash_advance_deduct_mode === 'full'
+            ? 'full'
+            : 'instalments') as 'full' | 'instalments',
 
         sss_employee_rate: Number(settings.sss_employee_rate ?? 5),
         philhealth_employee_rate: Number(settings.philhealth_employee_rate ?? 2.5),
@@ -361,24 +364,73 @@ export default function PayrollSettingsPage({ settings }: Props) {
                                 </span>
                             </span>
                         </label>
-                        <Field
-                            label="Max deduction per kinsena (₱)"
-                            hint="Example: 1000 = deduct up to ₱500 per kinsena cutoff (½ of monthly max)"
-                        >
-                            <input
-                                type="number"
-                                step="0.01"
-                                min={0}
-                                className={inputClass}
-                                value={form.data.cash_advance_max_deduction}
-                                onChange={(e) =>
-                                    form.setData(
-                                        'cash_advance_max_deduction',
-                                        Number(e.target.value),
-                                    )
-                                }
-                            />
-                        </Field>
+                        <div className="text-sm">
+                            <span className="mb-1.5 block font-medium text-slate-700">
+                                Default deduction
+                            </span>
+                            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                                {(
+                                    [
+                                        ['full', 'Deduct all in one cutoff', 'Whole balance on the next payroll'],
+                                        ['instalments', 'Instalments', 'A fixed amount every payroll'],
+                                    ] as const
+                                ).map(([value, label, hint]) => (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        onClick={() => form.setData('cash_advance_deduct_mode', value)}
+                                        aria-pressed={form.data.cash_advance_deduct_mode === value}
+                                        className={
+                                            form.data.cash_advance_deduct_mode === value
+                                                ? 'rounded-lg bg-white px-2 py-1.5 text-center shadow-sm'
+                                                : 'rounded-lg px-2 py-1.5 text-center hover:bg-white/60'
+                                        }
+                                    >
+                                        <span
+                                            className={
+                                                form.data.cash_advance_deduct_mode === value
+                                                    ? 'block font-medium text-violet-700'
+                                                    : 'block text-slate-600'
+                                            }
+                                        >
+                                            {label}
+                                        </span>
+                                        <span className="block text-xs text-slate-400">{hint}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            <span className="mt-1 block text-xs text-slate-500">
+                                {form.data.cash_advance_deduct_mode === 'full'
+                                    ? 'Example: a ₱5,000 advance comes off the next cutoff in full. If that payslip cannot cover it all, the rest carries to the following payroll.'
+                                    : 'Each advance is paid off a little every payroll.'}{' '}
+                                An advance with its own amount set on the Cash Advances page ignores this.
+                            </span>
+                            {form.errors.cash_advance_deduct_mode && (
+                                <span className="mt-1 block text-xs text-rose-600">
+                                    {form.errors.cash_advance_deduct_mode}
+                                </span>
+                            )}
+                        </div>
+                        {form.data.cash_advance_deduct_mode === 'instalments' && (
+                            <Field
+                                label="Max deduction per month (₱)"
+                                hint="Example: 1000 = deduct up to ₱500 per kinsena cutoff (½ of monthly max)"
+                            >
+                                <input
+                                    type="number"
+                                    step="0.01"
+                                    min={0}
+                                    className={inputClass}
+                                    value={form.data.cash_advance_max_deduction}
+                                    onChange={(e) =>
+                                        form.setData(
+                                            'cash_advance_max_deduction',
+                                            Number(e.target.value),
+                                        )
+                                    }
+                                />
+                            </Field>
+                        )}
                         <HelpBox>
                             Record cash advances in <strong>Cash Advances</strong>. Payroll will not
                             invent advances — it only deducts what HR encoded.

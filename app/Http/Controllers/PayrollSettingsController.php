@@ -40,6 +40,7 @@ class PayrollSettingsController extends Controller
 
             'cash_advance_max_deduction' => ['required', 'numeric', 'min:0'],
             'cash_advance_auto_deduct' => ['required', 'boolean'],
+            'cash_advance_deduct_mode' => ['required', 'in:instalments,full'],
 
             'sss_employee_rate' => ['required', 'numeric', 'min:0', 'max:100'],
             'philhealth_employee_rate' => ['required', 'numeric', 'min:0', 'max:100'],
